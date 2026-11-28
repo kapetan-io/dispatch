@@ -129,25 +129,47 @@ func stateOf(status string) WorkerState {
 }
 
 // RefOn names the worker on a tree, or the ticket holding it when no worker row names the tree.
-// repoOf gives the repo label of a clone directory. It is false for a tree no read listed.
-func (v View) RefOn(tree string, repoOf func(dir string) string) (Ref, bool) {
+// repoAt gives the repo label of a clone directory. It is false for a tree no read listed.
+func (v View) RefOn(tree string, repoAt func(dir string) string) (Ref, bool) {
 	if row, ok := v.Rows.OnTree(tree); ok {
-		return Ref{Ticket: row.Ticket, Repo: row.Repo}, true
+		return Ref{Ticket: row.Ticket, Repo: row.Repo, Worker: tree}, true
 	}
 	for _, t := range v.Trees {
 		if t.Path == tree && t.LeaseHolder != "" {
-			return Ref{Ticket: t.LeaseHolder, Repo: repoOf(t.RepoDir)}, true
+			return Ref{Ticket: t.LeaseHolder, Repo: repoAt(t.RepoDir), Worker: tree}, true
 		}
 	}
 	return Ref{}, false
 }
 
-// workerOf is the worker the ref names, false when the view shows none for it.
-func (v View) workerOf(ref Ref, repoOf func(dir string) string) (Worker, bool) {
-	for _, wk := range v.WorkersOf(ref.Ticket) {
-		if r, ok := v.RefOn(wk.TreePath, repoOf); ok && r.Repo == ref.Repo {
-			return wk, true
+// treeOf is the tree the ref names, false when the view lists none. A ref with no Worker names
+// the ticket's first worker in the repo.
+func (v View) treeOf(ref Ref, repoAt func(dir string) string) (treehouse.Tree, bool) {
+	for _, t := range v.Trees {
+		if ref.Worker != "" && t.Path == ref.Worker {
+			return t, true
 		}
 	}
-	return Worker{}, false
+	if ref.Worker != "" {
+		return treehouse.Tree{}, false
+	}
+	for _, wk := range v.WorkersOf(ref.Ticket) {
+		if r, ok := v.RefOn(wk.TreePath, repoAt); ok && r.Repo == ref.Repo {
+			for _, t := range v.Trees {
+				if t.Path == wk.TreePath {
+					return t, true
+				}
+			}
+		}
+	}
+	return treehouse.Tree{}, false
+}
+
+// workerFor is the worker on the tree the ref names, false when the view lists no such tree.
+func (v View) workerFor(ref Ref, repoAt func(dir string) string) (Worker, bool) {
+	t, ok := v.treeOf(ref, repoAt)
+	if !ok {
+		return Worker{}, false
+	}
+	return onTree(t, v.Snapshot), true
 }

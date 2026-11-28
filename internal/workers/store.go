@@ -71,6 +71,14 @@ type Row struct {
 	Kickoff *Kickoff `json:"kickoff,omitempty"`
 }
 
+// Machine is the machine the row's where names. A row saved with no where is local.
+func (r Row) Machine() string {
+	if r.Where == "" {
+		return Local
+	}
+	return r.Where
+}
+
 // Worker is a worker row with the records kept under it.
 type Worker struct {
 	Ticket string `json:"ticket"`

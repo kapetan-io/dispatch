@@ -322,7 +322,7 @@ func (l *Loop) renameWorkspaces() {
 
 // relabel sets one label through the worker's machine, as wd saw it.
 func (l *Loop) relabel(ctx context.Context, wd world.World, r rename, labels machine.Labels) {
-	m, ref, err := l.o.Executor.MachineOn(r.tree, wd)
+	m, ref, err := l.o.Executor.WorkerOn(r.tree, wd)
 	if err == nil {
 		err = m.Label(ctx, ref, labels)
 	}

@@ -91,11 +91,18 @@ func (r Registry) Kinds() []string {
 
 // Program describes how the multiplexer runs the harness of kind with model.
 func (r Registry) Program(kind, model, pluginRoot string) (herdr.Program, error) {
-	h, ok := r[kind]
-	if !ok {
-		return herdr.Program{}, fmt.Errorf("no harness adapter for kind %q", kind)
+	if err := r.Has(kind); err != nil {
+		return herdr.Program{}, err
 	}
-	return h.Program(Start{Model: model, PluginRoot: pluginRoot, Session: newSessionID()}), nil
+	return r[kind].Program(Start{Model: model, PluginRoot: pluginRoot, Session: newSessionID()}), nil
+}
+
+// Has is nil when an adapter runs kind.
+func (r Registry) Has(kind string) error {
+	if _, ok := r[kind]; !ok {
+		return fmt.Errorf("no harness adapter for kind %q", kind)
+	}
+	return nil
 }
 
 // ForAgent returns the harness the multiplexer detects as agentKind.

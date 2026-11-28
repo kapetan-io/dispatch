@@ -28,6 +28,7 @@ import (
 	"github.com/kapetan-io/dispatch/internal/rules"
 	"github.com/kapetan-io/dispatch/internal/ticket"
 	"github.com/kapetan-io/dispatch/internal/ticketbranch"
+	"github.com/kapetan-io/dispatch/internal/treehouse"
 	"github.com/kapetan-io/dispatch/internal/workers"
 	"github.com/kapetan-io/dispatch/internal/world"
 )
@@ -47,11 +48,11 @@ const (
 type Env struct {
 	Config  config.Config
 	Systems Systems
-	// Local is the machine dispatch run is on, which every worker row's where names until a
-	// remote machine can be configured.
+	// Local is the machine dispatch run is on, the one the where "local" names.
 	Local        *machine.Local
 	PullRequests pullrequest.Repository
-	// Harnesses holds the adapter for each kind a harness table can name.
+	// Harnesses holds the adapter for each kind a harness table can name: a launch checks its kind
+	// here, and a notification is delivered through one.
 	Harnesses harness.Registry
 	HTTP      httpservice.Services
 	// Followers is the sessions following each ticket, which a notification is sent to. Nil starts with none.
@@ -289,8 +290,8 @@ func (e *Executor) launch(ctx context.Context, w rules.Want, wd world.World, que
 		model = cfg.WorkerModel()
 	}
 	// A kind no adapter runs refuses the launch before it writes a row.
-	if _, ok := e.Harnesses[kind]; !ok {
-		return Result{Outcome: ledger.Refused, Detail: fmt.Sprintf("launch of %s: no harness adapter for kind %q", t.Identifier, kind)}
+	if err := e.Harnesses.Has(kind); err != nil {
+		return Result{Outcome: ledger.Refused, Detail: fmt.Sprintf("launch of %s: %v", t.Identifier, err)}
 	}
 	kickoff, _ := w.Options["kickoff"].(string)
 	req := machine.Launch{
@@ -314,7 +315,7 @@ func (e *Executor) launch(ctx context.Context, w rules.Want, wd world.World, que
 	if err != nil {
 		return failed("%s: %v", launcher.StatusWorkerRowFailed, err)
 	}
-	m, err := e.machineOf(whereOf(wd, t.Identifier, label), wd)
+	m, err := e.machineNamed(whereOf(wd, t.Identifier, label), wd)
 	if err != nil {
 		return failed("%v", err)
 	}
@@ -378,9 +379,9 @@ func (e *Executor) nudge(ctx context.Context, w rules.Want, wd world.World) Resu
 	case wk.Session == "":
 		return failed("nothing sent: session not known yet")
 	}
-	m, ref, err := e.MachineOn(wk.TreePath, wd)
+	m, ref, err := e.WorkerOn(wk.TreePath, wd)
 	if err != nil {
-		return failed("%v, nothing sent", err)
+		return failed("nothing sent: %v", err)
 	}
 	text, _ := w.Args["text"].(string)
 	if err := m.Deliver(ctx, ref, text); err != nil {
@@ -393,7 +394,7 @@ func (e *Executor) closeWorkspace(ctx context.Context, w rules.Want, wd world.Wo
 	if w.Target["workspace"] == "" {
 		return Result{Outcome: ledger.Done, Detail: "no workspace"}
 	}
-	m, ref, err := e.MachineOn(w.Target["tree"], wd)
+	m, ref, err := e.WorkerOn(w.Target["tree"], wd)
 	if err != nil {
 		return failed("%v", err)
 	}
@@ -483,6 +484,9 @@ func (e *Executor) escalate(ctx context.Context, w rules.Want, wd world.World) R
 func (e *Executor) returnTree(ctx context.Context, w rules.Want, wd world.World) Result {
 	path := w.Target["path"]
 	res := Result{Reread: world.FromLocal}
+	if !slices.ContainsFunc(wd.Trees, func(t treehouse.Tree) bool { return t.Path == path }) {
+		return failed("%s is not in a pool dispatch read", path)
+	}
 	// A tree no worker row names is not dispatch's to give back.
 	row, recorded, err := e.Workers.OnTree(path)
 	if err != nil {
@@ -492,11 +496,11 @@ func (e *Executor) returnTree(ctx context.Context, w rules.Want, wd world.World)
 		res.Outcome, res.Detail = ledger.Refused, "no worker row names "+path+", so dispatch will not return it; return it with treehouse"
 		return res
 	}
-	m, err := e.machineOf(row.Row.Where, wd)
+	m, err := e.machineNamed(row.Row.Machine(), wd)
 	if err != nil {
 		return failed("%v", err)
 	}
-	got, err := m.Return(ctx, machine.Ref{Ticket: row.Ticket, Repo: row.Repo}, w.Options["discard"] == true)
+	got, err := m.Return(ctx, machine.Ref{Ticket: row.Ticket, Repo: row.Repo, Worker: path}, w.Options["discard"] == true)
 	switch {
 	case err != nil:
 		return failed("%v", err)
@@ -513,39 +517,39 @@ func (e *Executor) returnTree(ctx context.Context, w rules.Want, wd world.World)
 	return res
 }
 
-// machineOf is the machine a worker row's where names, as wd saw it.
-func (e *Executor) machineOf(where string, wd world.World) (machine.Machine, error) {
+// machineNamed is the machine a worker row's where names, as wd saw it.
+func (e *Executor) machineNamed(where string, wd world.World) (machine.Machine, error) {
 	if where != workers.Local {
-		return nil, fmt.Errorf("no machine is named %q", where)
+		return nil, fmt.Errorf("the worker row names machine %q, and remote machines are not built yet", where)
 	}
-	return e.Local.Seen(wd.LocalView()), nil
+	return e.Local.As(wd.LocalView()), nil
 }
 
 // whereOf is the where of the ticket's worker row in the repo, as wd read it. A row made since
-// that read was made on this machine, the only place a row is made today.
+// that read is local, because the store makes every row with the where "local".
 func whereOf(wd world.World, ticket, repo string) string {
 	for _, row := range wd.Rows.Of(ticket) {
-		if row.Repo == repo && row.Row.Where != "" {
-			return row.Row.Where
+		if row.Repo == repo {
+			return row.Row.Machine()
 		}
 	}
 	return workers.Local
 }
 
-// MachineOn is the worker on a tree, as wd saw it, and the machine its worker row names. A tree no
+// WorkerOn is the worker on a tree, as wd saw it, and the machine its worker row names. A tree no
 // worker row names is a lease on this machine, which a world read before the rows were imported
 // still acts on.
-func (e *Executor) MachineOn(tree string, wd world.World) (machine.Machine, machine.Ref, error) {
+func (e *Executor) WorkerOn(tree string, wd world.World) (machine.Machine, machine.Ref, error) {
 	view := wd.LocalView()
-	ref, ok := view.RefOn(tree, e.Local.RepoOf)
+	ref, ok := view.RefOn(tree, e.Local.RepoAt)
 	if !ok {
 		return nil, machine.Ref{}, fmt.Errorf("no worker is on %s", tree)
 	}
 	where := workers.Local
-	if row, named := view.Rows.OnTree(tree); named && row.Row.Where != "" {
-		where = row.Row.Where
+	if row, named := view.Rows.OnTree(tree); named {
+		where = row.Row.Machine()
 	}
-	m, err := e.machineOf(where, wd)
+	m, err := e.machineNamed(where, wd)
 	return m, ref, err
 }
 

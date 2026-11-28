@@ -1,5 +1,4 @@
-// Package machinetest holds the contract every machine.Machine adapter passes, so a remote machine
-// is held to what the machine dispatch run is on does today.
+// Package machinetest holds the scenarios every machine.Machine adapter must pass.
 package machinetest
 
 import (
@@ -29,7 +28,7 @@ type Subject struct {
 	Labels func(ticket string) machine.Labels
 	// Running reports whether a session runs for the ticket.
 	Running func(ticket string) bool
-	// Holds reports whether the ticket still holds a tree, or whatever room the machine gives a worker.
+	// Holds reports whether the ticket still holds a tree, a tree being whatever the machine runs a worker in.
 	Holds func(ticket string) bool
 	// Dirty leaves an uncommitted change in the ticket's work.
 	Dirty func(ticket string)
@@ -78,10 +77,34 @@ var Scenarios = []Scenario{
 
 		assert.Equal(t, machine.Labels{Workspace: "ENG-1 🟢", Tab: "build"}, s.Labels("ENG-1"))
 	}},
+	{Name: "EmptyLabelLeavesThatOneAsItIs", Run: func(t *testing.T, s Subject) {
+		ref := launch(t, s, "ENG-1")
+		require.NoError(t, s.Read().Label(context.Background(), ref, machine.Labels{Workspace: "ENG-1 🟢", Tab: "build"}))
+
+		require.NoError(t, s.Read().Label(context.Background(), ref, machine.Labels{Workspace: "ENG-1 🔴"}))
+		assert.Equal(t, machine.Labels{Workspace: "ENG-1 🔴", Tab: "build"}, s.Labels("ENG-1"))
+
+		require.NoError(t, s.Read().Label(context.Background(), ref, machine.Labels{Tab: "respond"}))
+		assert.Equal(t, machine.Labels{Workspace: "ENG-1 🔴", Tab: "respond"}, s.Labels("ENG-1"))
+	}},
 	{Name: "LabelOfNoWorkerFails", Run: func(t *testing.T, s Subject) {
-		err := s.Read().Label(context.Background(), machine.Ref{Ticket: "ENG-2", Repo: s.Repo}, machine.Labels{Workspace: "ENG-2"})
+		launch(t, s, "ENG-1")
+		before := s.Labels("ENG-1")
+
+		err := s.Read().Label(context.Background(), machine.Ref{Ticket: "ENG-2", Repo: s.Repo}, machine.Labels{Workspace: "ENG-2", Tab: "ENG-2"})
 
 		require.ErrorIs(t, err, machine.ErrNoWorker)
+		assert.Equal(t, before, s.Labels("ENG-1"))
+	}},
+	{Name: "LabelShowsOnlyOnItsTicketsWorker", Run: func(t *testing.T, s Subject) {
+		launch(t, s, "ENG-1")
+		two := launch(t, s, "ENG-2")
+		before := s.Labels("ENG-1")
+
+		require.NoError(t, s.Read().Label(context.Background(), two, machine.Labels{Workspace: "ENG-2 🟢", Tab: "build"}))
+
+		assert.Equal(t, machine.Labels{Workspace: "ENG-2 🟢", Tab: "build"}, s.Labels("ENG-2"))
+		assert.Equal(t, before, s.Labels("ENG-1"))
 	}},
 	{Name: "CloseEndsTheSessionAndKeepsTheWork", Run: func(t *testing.T, s Subject) {
 		ref := launch(t, s, "ENG-1")
@@ -102,7 +125,7 @@ var Scenarios = []Scenario{
 		assert.Empty(t, closed)
 		assert.True(t, s.Running("ENG-1"))
 	}},
-	{Name: "ReturnGivesTheRoomBack", Run: func(t *testing.T, s Subject) {
+	{Name: "ReturnGivesTheTreeBack", Run: func(t *testing.T, s Subject) {
 		ref := launch(t, s, "ENG-1")
 
 		got, err := s.Read().Return(context.Background(), ref, false)
@@ -133,6 +156,18 @@ var Scenarios = []Scenario{
 		assert.False(t, got.Refused, got.Detail)
 		assert.Contains(t, got.Detail, "discarded uncommitted changes")
 		assert.False(t, s.Holds("ENG-1"))
+	}},
+	{Name: "ReturnGivesBackOnlyItsTicketsTree", Run: func(t *testing.T, s Subject) {
+		launch(t, s, "ENG-1")
+		two := launch(t, s, "ENG-2")
+
+		got, err := s.Read().Return(context.Background(), two, false)
+
+		require.NoError(t, err)
+		assert.False(t, got.Refused, got.Detail)
+		assert.False(t, s.Holds("ENG-2"))
+		assert.True(t, s.Holds("ENG-1"))
+		assert.True(t, s.Running("ENG-1"))
 	}},
 	{Name: "WorkersOfTwoTicketsStayApart", Run: func(t *testing.T, s Subject) {
 		one := launch(t, s, "ENG-1")

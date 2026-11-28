@@ -1,6 +1,6 @@
-// Package machine is where workers run: the machine dispatch run is on, and later a remote machine
-// named in config. The executor and the labeller reach every worker through its machine, looked up
-// by the worker row's where, so nothing above this package asks where a worker runs.
+// Package machine is where workers run. The executor and the labeller reach every worker through
+// its machine, picked by the worker row's where, so nothing above this package asks where a worker
+// runs.
 package machine
 
 import (
@@ -11,12 +11,13 @@ import (
 	"github.com/kapetan-io/dispatch/internal/launcher"
 )
 
-// Machine is the port a worker is acted on through. It names a worker by ticket and repo, never by
-// a tree, a pool, a workspace or a pane, which are each machine's own business.
+// Machine is the port a worker is acted on through. Its methods name a worker by Ref, and how the
+// machine finds that worker's workspace, pane or session is its own business.
 type Machine interface {
 	// Launch starts a worker for the ticket on its branch, or carries on what an earlier launch
-	// left. An error refuses the launch before anything starts. Otherwise the result carries
-	// today's launch statuses, and pool_exhausted means no room now, never a failure.
+	// left. An error refuses the launch before anything starts. Otherwise the result carries the
+	// launcher's statuses, which are the port's too, and pool_exhausted means no free tree now,
+	// never a failure.
 	Launch(ctx context.Context, l Launch) (launcher.Result, error)
 	// Deliver puts text into the worker's session through its harness. Nil means the whole text
 	// arrived, and an error means none of it did.
@@ -26,13 +27,14 @@ type Machine interface {
 	// Close ends the worker's session and keeps its work. It says what it closed, or "" when
 	// nothing showed the worker.
 	Close(ctx context.Context, w Ref) (string, error)
-	// Return gives the worker's room back once no session runs in it. It refuses, changing
+	// Return gives the worker's tree back once no session runs in it. It refuses, changing
 	// nothing, when work would be lost without discard.
 	Return(ctx context.Context, w Ref, discard bool) (Returned, error)
 }
 
-// Ref names one worker: the ticket, the label of its repo's [repos.<label>] table, and the
-// worker row's worker id, which is empty for a worker on the machine dispatch run is on.
+// Ref names one worker: the ticket, the label of its repo's [repos.<label>] table, and Worker, the
+// machine's own name for it. The local machine names a worker by its tree's path, since one ticket
+// can hold two trees in a repo. An empty Worker means the ticket's first worker in the repo.
 type Ref struct {
 	Ticket string
 	Repo   string

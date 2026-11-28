@@ -81,8 +81,8 @@ func (l *Local) bound(ctx context.Context) (context.Context, context.CancelFunc)
 // Name is the multiplexer's name, which the errors about an unread multiplexer start with.
 func (l *Local) Name() string { return l.Multiplexer.Name() }
 
-// RepoOf is the label of the repo whose clone is dir, or "" when no [repos.<label>] table names it.
-func (l *Local) RepoOf(dir string) string {
+// RepoAt is the label of the repo whose clone is dir, or "" when no [repos.<label>] table names it.
+func (l *Local) RepoAt(dir string) string {
 	for label, repo := range l.Repos {
 		if repo.Path == dir {
 			return label
@@ -91,19 +91,26 @@ func (l *Local) RepoOf(dir string) string {
 	return ""
 }
 
-// Seen is the local machine as the view shows it. Its actions find each worker's workspace,
-// tab, session and tree in that view, so an action acts on what the decision was made from.
-func (l *Local) Seen(v View) Machine { return seen{l: l, v: v} }
+// As is the local machine as the view shows it. Its actions find each worker's workspace, tab,
+// session and tree in that view, so an action acts on what the decision was made from.
+func (l *Local) As(v View) Machine { return localAs{l: l, v: v} }
 
-type seen struct {
+type localAs struct {
 	l *Local
 	v View
 }
 
-func (s seen) worker(ref Ref) (Worker, bool) { return s.v.workerOf(ref, s.l.RepoOf) }
+// worker is the worker the ref names, false when the view shows no workspace on its tree.
+func (s localAs) worker(ref Ref) (Worker, bool) {
+	wk, ok := s.v.workerFor(ref, s.l.RepoAt)
+	return wk, ok && wk.WorkspaceID != ""
+}
 
-func (s seen) Launch(ctx context.Context, l Launch) (launcher.Result, error) {
-	_, repo, _ := s.l.Repos.Find(l.Repo)
+func (s localAs) Launch(ctx context.Context, l Launch) (launcher.Result, error) {
+	_, repo, ok := s.l.Repos.Find(l.Repo)
+	if !ok {
+		return launcher.Result{}, fmt.Errorf("no [repos.%s] table names a clone", l.Repo)
+	}
 	program, err := s.l.Harnesses.Program(l.Kind, l.Model, s.l.PluginRoot)
 	if err != nil {
 		return launcher.Result{}, err
@@ -114,9 +121,9 @@ func (s seen) Launch(ctx context.Context, l Launch) (launcher.Result, error) {
 	}), nil
 }
 
-func (s seen) Deliver(ctx context.Context, ref Ref, text string) error {
+func (s localAs) Deliver(ctx context.Context, ref Ref, text string) error {
 	wk, ok := s.worker(ref)
-	if !ok {
+	if !ok || wk.Session == "" {
 		return fmt.Errorf("nothing sent: %w", ErrNoWorker)
 	}
 	h, ok := s.l.Harnesses.ForAgent(wk.Kind)
@@ -131,7 +138,7 @@ func (s seen) Deliver(ctx context.Context, ref Ref, text string) error {
 	return nil
 }
 
-func (s seen) Label(ctx context.Context, ref Ref, l Labels) error {
+func (s localAs) Label(ctx context.Context, ref Ref, l Labels) error {
 	wk, ok := s.worker(ref)
 	if !ok {
 		return ErrNoWorker
@@ -149,7 +156,7 @@ func (s seen) Label(ctx context.Context, ref Ref, l Labels) error {
 	return nil
 }
 
-func (s seen) Close(ctx context.Context, ref Ref) (string, error) {
+func (s localAs) Close(ctx context.Context, ref Ref) (string, error) {
 	wk, ok := s.worker(ref)
 	if !ok || wk.WorkspaceID == "" {
 		return "", nil
@@ -172,18 +179,15 @@ func (s seen) Close(ctx context.Context, ref Ref) (string, error) {
 // written to it since the cycle ran, unless discard is set. A discard drops uncommitted changes
 // and untracked files; the ticket's branch and its commits stay, since treehouse returns a tree
 // by detaching HEAD.
-func (s seen) Return(ctx context.Context, ref Ref, discard bool) (Returned, error) {
-	var tree treehouse.Tree
-	for _, t := range s.v.Trees {
-		if r, ok := s.v.RefOn(t.Path, s.l.RepoOf); ok && r.Ticket == ref.Ticket && r.Repo == ref.Repo {
-			tree = t
-			break
+func (s localAs) Return(ctx context.Context, ref Ref, discard bool) (Returned, error) {
+	tree, ok := s.v.treeOf(ref, s.l.RepoAt)
+	if !ok {
+		if ref.Worker != "" {
+			return Returned{}, fmt.Errorf("%s is not in a pool dispatch read", ref.Worker)
 		}
-	}
-	path := tree.Path
-	if path == "" {
 		return Returned{}, fmt.Errorf("no tree of %s in %s is in a pool dispatch read", ref.Ticket, ref.Repo)
 	}
+	path := tree.Path
 	if id := onTree(tree, s.v.Snapshot).WorkspaceID; id != "" {
 		if err := s.l.Multiplexer.CloseWorkspace(ctx, id); err != nil {
 			return Returned{}, fmt.Errorf("while closing workspace %s: %w", id, err)

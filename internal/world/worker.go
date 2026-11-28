@@ -5,10 +5,8 @@ import (
 	"github.com/kapetan-io/dispatch/internal/machine"
 )
 
-// A worker is found by its machine's join, which for the machine dispatch run is on is machine.View.
-
-// WorkerState and Worker are the machine's, named here too because every rule fact about a
-// worker is read from the world.
+// WorkerState and Worker are aliases of the machine's, so the callers of world that read a
+// worker's facts need not import machine.
 type (
 	WorkerState = machine.WorkerState
 	Worker      = machine.Worker
