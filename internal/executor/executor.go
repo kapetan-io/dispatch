@@ -12,28 +12,23 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/kapetan-io/dispatch/internal/clock"
 	"github.com/kapetan-io/dispatch/internal/config"
-	"github.com/kapetan-io/dispatch/internal/environment"
 	"github.com/kapetan-io/dispatch/internal/harness"
-	"github.com/kapetan-io/dispatch/internal/herdr"
 	"github.com/kapetan-io/dispatch/internal/httpservice"
 	"github.com/kapetan-io/dispatch/internal/launcher"
 	"github.com/kapetan-io/dispatch/internal/ledger"
 	"github.com/kapetan-io/dispatch/internal/localticket"
+	"github.com/kapetan-io/dispatch/internal/machine"
 	"github.com/kapetan-io/dispatch/internal/notify"
 	"github.com/kapetan-io/dispatch/internal/pullrequest"
 	"github.com/kapetan-io/dispatch/internal/rules"
-	"github.com/kapetan-io/dispatch/internal/sessionlog"
 	"github.com/kapetan-io/dispatch/internal/ticket"
 	"github.com/kapetan-io/dispatch/internal/ticketbranch"
 	"github.com/kapetan-io/dispatch/internal/treehouse"
-	"github.com/kapetan-io/dispatch/internal/typed"
 	"github.com/kapetan-io/dispatch/internal/workers"
 	"github.com/kapetan-io/dispatch/internal/world"
 )
@@ -51,27 +46,22 @@ const (
 
 // Env is the tools an action drives.
 type Env struct {
-	Config       config.Config
-	Systems      Systems
-	Multiplexer  herdr.Multiplexer
-	Treehouse    treehouse.Pool
+	Config  config.Config
+	Systems Systems
+	// Local is the machine dispatch run is on, the one the where "local" names.
+	Local        *machine.Local
 	PullRequests pullrequest.Repository
-	Launcher     launcher.Launcher
-	// Harnesses holds the adapter for each kind a harness table can name.
+	// Harnesses holds the adapter for each kind a harness table can name: a launch checks its kind
+	// here, and a notification is delivered through one.
 	Harnesses harness.Registry
 	HTTP      httpservice.Services
 	// Followers is the sessions following each ticket, which a notification is sent to. Nil starts with none.
 	Followers *notify.Followers
-	// Environment is what the git commands that return a tree run with.
-	Environment environment.Environment
-	StateDir    string
-	Stderr      io.Writer
+	Stderr    io.Writer
 	// Workers holds the worker rows a launch, a close and a return write.
 	Workers *workers.Store
 	// Branches holds the branch rows, which say whether a repo's branches are imported yet.
 	Branches *ticketbranch.Store
-	// Typed is what dispatch sent or typed into workers, shared with the launcher and the loop.
-	Typed *typed.Log
 	// LaunchDeadline and Deadline override the default budgets, which run on Clock.
 	LaunchDeadline time.Duration
 	Deadline       time.Duration
@@ -146,7 +136,7 @@ func (e *Executor) WhyNotLaunch(w rules.Want, wd world.World) string {
 		return ""
 	}
 	if wd.MultiplexerErr != nil {
-		return e.Multiplexer.Name() + " was not read"
+		return e.Local.Name() + " was not read"
 	}
 	if wk := wd.WorkerOf(w.Subject); wk.State != world.NoWorker {
 		return "a worker is running"
@@ -227,7 +217,7 @@ func (e *Executor) Run(ctx context.Context, w rules.Want, wd world.World) Result
 	case "nudge":
 		res = e.nudge(ctx, w, wd)
 	case "close":
-		res = e.closeWorkspace(ctx, w)
+		res = e.closeWorkspace(ctx, w, wd)
 	case "move":
 		res = e.move(ctx, w, wd)
 	case "comment":
@@ -299,13 +289,13 @@ func (e *Executor) launch(ctx context.Context, w rules.Want, wd world.World, que
 	case model == "":
 		model = cfg.WorkerModel()
 	}
-	program, err := e.Harnesses.Program(kind, model, cfg.Plugins.PluginRoot())
-	if err != nil {
+	// A kind no adapter runs refuses the launch before it writes a row.
+	if err := e.Harnesses.Has(kind); err != nil {
 		return Result{Outcome: ledger.Refused, Detail: fmt.Sprintf("launch of %s: %v", t.Identifier, err)}
 	}
 	kickoff, _ := w.Options["kickoff"].(string)
-	req := launcher.Request{
-		RepoDir: repo.Path, Repo: label, Ticket: t.Identifier, Title: t.Title, Branch: t.Branch, StartPR: t.StartPR, Program: program, Kickoff: kickoff, WhileQueued: queued, QueueLimit: QueueDeadlines * e.deadline(w.Receipt),
+	req := machine.Launch{
+		Repo: label, Ticket: t.Identifier, Title: t.Title, Branch: t.Branch, StartPR: t.StartPR, Kind: kind, Model: model, Kickoff: kickoff, WhileQueued: queued, QueueLimit: QueueDeadlines * e.deadline(w.Receipt),
 	}
 	if on, ok := w.Options["stackOn"].(map[string]any); ok {
 		ticket, _ := on["ticket"].(string)
@@ -325,7 +315,18 @@ func (e *Executor) launch(ctx context.Context, w rules.Want, wd world.World, que
 	if err != nil {
 		return failed("%s: %v", launcher.StatusWorkerRowFailed, err)
 	}
-	r := e.Launcher.Launch(ctx, req)
+	m, err := e.machineNamed(whereOf(wd, t.Identifier, label), wd)
+	if err != nil {
+		return failed("%v", err)
+	}
+	r, err := m.Launch(ctx, req)
+	if err != nil {
+		// A launch refused before it started leaves the rows as they were.
+		if !had {
+			_ = e.Workers.Delete(t.Identifier, label)
+		}
+		return Result{Outcome: ledger.Refused, Detail: fmt.Sprintf("launch of %s: %v", t.Identifier, err)}
+	}
 	// A launch the branch rows refuse leases nothing and leaves every row as it was, so the worker
 	// row it made for a ticket that had none goes. A failed delete leaves a row with no tree, which
 	// the next launch reuses.
@@ -378,38 +379,35 @@ func (e *Executor) nudge(ctx context.Context, w rules.Want, wd world.World) Resu
 	case wk.Session == "":
 		return failed("nothing sent: session not known yet")
 	}
-	h, ok := e.Harnesses.ForAgent(wk.Kind)
-	if !ok {
-		return failed("no harness for agent kind %q, nothing sent", wk.Kind)
+	m, ref, err := e.WorkerOn(wk.TreePath, wd)
+	if err != nil {
+		return failed("nothing sent: %v", err)
 	}
 	text, _ := w.Args["text"].(string)
-	e.Typed.Note(wk.TreePath, text)
-	if err := h.Deliver(ctx, wk.Session, text); err != nil {
-		e.Typed.Withdraw(wk.TreePath, text)
-		return failed("nothing sent: %v", err)
+	if err := m.Deliver(ctx, ref, text); err != nil {
+		return failed("%v", err)
 	}
 	return Result{Outcome: ledger.Done, Nudged: w.Subject}
 }
 
-func (e *Executor) closeWorkspace(ctx context.Context, w rules.Want) Result {
-	id := w.Target["workspace"]
-	if id == "" {
+func (e *Executor) closeWorkspace(ctx context.Context, w rules.Want, wd world.World) Result {
+	if w.Target["workspace"] == "" {
 		return Result{Outcome: ledger.Done, Detail: "no workspace"}
 	}
-	if err := e.Multiplexer.CloseWorkspace(ctx, id); err != nil {
-		return failed("while closing workspace %s: %v", id, err)
+	m, ref, err := e.WorkerOn(w.Target["tree"], wd)
+	if err != nil {
+		return failed("%v", err)
+	}
+	closed, err := m.Close(ctx, ref)
+	if err != nil {
+		return failed("%v", err)
+	}
+	if closed == "" {
+		return Result{Outcome: ledger.Done, Detail: "no workspace"}
 	}
 	res := Result{Outcome: ledger.Done, Reread: world.FromLocal}
-	// A closed workspace ends any launch on its tree, and a record left open would be read
-	// onto the next session there.
-	if tree := w.Target["tree"]; tree != "" {
-		if err := e.Workers.CloseKickoffOn(tree); err != nil {
-			return failed("closed workspace %s, but its kickoff record stays open: %v", id, err)
-		}
-		e.Typed.Clear(tree)
-	}
 	if len(w.Once) > 0 && w.Once[0] == "close-unconfirmed" {
-		res.Detail = "closed workspace " + id + ": its launch died before the kickoff ran"
+		res.Detail = "closed " + closed + ": its launch died before the kickoff ran"
 	}
 	return res
 }
@@ -481,24 +479,14 @@ func (e *Executor) escalate(ctx context.Context, w rules.Want, wd world.World) R
 	return res
 }
 
-// returnTree closes the tree's workspace, looks at the tree again, removes
-// untracked files and gives the tree back. Work found on the second look keeps
-// the tree, because the worker could have written to it since the cycle ran,
-// unless the rule asked to discard. A discard drops uncommitted changes and
-// untracked files; the ticket's branch and its commits stay, since treehouse
-// returns a tree by detaching HEAD.
+// returnTree gives a tree a worker row names back to its pool, through the worker's machine, and
+// then deletes the row.
 func (e *Executor) returnTree(ctx context.Context, w rules.Want, wd world.World) Result {
-	path, holder := w.Target["path"], w.Target["holder"]
-	var repoDir string
-	for _, tr := range wd.Trees {
-		if tr.Path == path {
-			repoDir = tr.RepoDir
-		}
-	}
-	if repoDir == "" {
+	path := w.Target["path"]
+	res := Result{Reread: world.FromLocal}
+	if !slices.ContainsFunc(wd.Trees, func(t treehouse.Tree) bool { return t.Path == path }) {
 		return failed("%s is not in a pool dispatch read", path)
 	}
-	res := Result{Reread: world.FromLocal}
 	// A tree no worker row names is not dispatch's to give back.
 	row, recorded, err := e.Workers.OnTree(path)
 	if err != nil {
@@ -508,91 +496,61 @@ func (e *Executor) returnTree(ctx context.Context, w rules.Want, wd world.World)
 		res.Outcome, res.Detail = ledger.Refused, "no worker row names "+path+", so dispatch will not return it; return it with treehouse"
 		return res
 	}
-	if id := e.workspaceOn(path, wd); id != "" {
-		if err := e.Multiplexer.CloseWorkspace(ctx, id); err != nil {
-			return failed("while closing workspace %s: %v", id, err)
-		}
-	}
-	work, err := treehouse.Inspect(ctx, e.Environment, path)
+	m, err := e.machineNamed(row.Row.Machine(), wd)
 	if err != nil {
 		return failed("%v", err)
 	}
-	discard := w.Options["discard"] == true
-	// Commits on a branch survive a return, so only a detached HEAD puts them at risk.
-	var lost []string
-	if work.TrackedChanges && !discard {
-		lost = append(lost, "uncommitted changes")
-	}
-	if work.Detached && work.Unpushed > 0 {
-		lost = append(lost, fmt.Sprintf("%d %s on a detached HEAD that no remote has", work.Unpushed, map[bool]string{true: "commit", false: "commits"}[work.Unpushed == 1]))
-	}
-	if len(lost) > 0 {
-		res.Outcome, res.Detail = ledger.Refused, "the worker left "+strings.Join(lost, " and ")+" in "+path
+	got, err := m.Return(ctx, machine.Ref{Ticket: row.Ticket, Repo: row.Repo, Worker: path}, w.Options["discard"] == true)
+	switch {
+	case err != nil:
+		return failed("%v", err)
+	case got.Refused:
+		res.Outcome, res.Detail = ledger.Refused, got.Detail
 		return res
-	}
-	files, err := treehouse.Untracked(ctx, e.Environment, path)
-	if err != nil {
-		return failed("%v", err)
-	}
-	detail := "returned " + path
-	if discard && work.TrackedChanges {
-		detail += ", discarded uncommitted changes"
-	}
-	if len(files) > 0 {
-		if err := treehouse.RemoveUntracked(ctx, e.Environment, path); err != nil {
-			return failed("%v", err)
-		}
-		left, err := treehouse.Untracked(ctx, e.Environment, path)
-		if err != nil {
-			return failed("%v", err)
-		}
-		// git clean skips a nested repository, and returning the tree would discard it.
-		if len(left) > 0 {
-			res.Outcome, res.Detail = ledger.Refused, "untracked "+nameList(left)+" in "+path+" survived git clean"
-			return res
-		}
-		detail += ", removed untracked " + nameList(files)
-	}
-	sessionlog.Remove(e.StateDir, path)
-	if err := e.Treehouse.Return(ctx, repoDir, path, holder); err != nil {
-		return failed("while returning %s to the pool: %v", path, err)
 	}
 	// A failure here leaves a row whose tree is unleased, which the next resync deletes.
 	if err := e.Workers.Delete(row.Ticket, row.Repo); err != nil {
-		res.Outcome, res.Detail = ledger.Done, detail+", but its worker row stays until the next read: "+err.Error()
+		res.Outcome, res.Detail = ledger.Done, got.Detail+", but its worker row stays until the next read: "+err.Error()
 		return res
 	}
-	res.Outcome, res.Detail = ledger.Done, detail
+	res.Outcome, res.Detail = ledger.Done, got.Detail
 	return res
 }
 
-func (e *Executor) workspaceOn(path string, wd world.World) string {
-	for _, leases := range wd.Leases {
-		for _, wk := range leases {
-			if wk.TreePath == path {
-				return wk.WorkspaceID
-			}
-		}
+// machineNamed is the machine a worker row's where names, as wd saw it.
+func (e *Executor) machineNamed(where string, wd world.World) (machine.Machine, error) {
+	if where != workers.Local {
+		return nil, fmt.Errorf("the worker row names machine %q, and remote machines are not built yet", where)
 	}
-	for _, wk := range wd.Workers {
-		if wk.TreePath == path {
-			return wk.WorkspaceID
-		}
-	}
-	return ""
+	return e.Local.As(wd.LocalView()), nil
 }
 
-// nameList joins file names with spaces and quotes a name that holds whitespace
-// or a control character, so a list never reads ambiguously.
-func nameList(names []string) string {
-	quoted := make([]string, len(names))
-	for i, name := range names {
-		quoted[i] = name
-		if strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-			quoted[i] = strconv.Quote(name)
+// whereOf is the where of the ticket's worker row in the repo, as wd read it. A row made since
+// that read is local, because the store makes every row with the where "local".
+func whereOf(wd world.World, ticket, repo string) string {
+	for _, row := range wd.Rows.Of(ticket) {
+		if row.Repo == repo {
+			return row.Row.Machine()
 		}
 	}
-	return strings.Join(quoted, " ")
+	return workers.Local
+}
+
+// WorkerOn is the worker on a tree, as wd saw it, and the machine its worker row names. A tree no
+// worker row names is a lease on this machine, which a world read before the rows were imported
+// still acts on.
+func (e *Executor) WorkerOn(tree string, wd world.World) (machine.Machine, machine.Ref, error) {
+	view := wd.LocalView()
+	ref, ok := view.RefOn(tree, e.Local.RepoAt)
+	if !ok {
+		return nil, machine.Ref{}, fmt.Errorf("no worker is on %s", tree)
+	}
+	where := workers.Local
+	if row, named := view.Rows.OnTree(tree); named {
+		where = row.Row.Machine()
+	}
+	m, err := e.machineNamed(where, wd)
+	return m, ref, err
 }
 
 // merge merges the PR at the head the rule saw. GitHub refuses a head that moved,

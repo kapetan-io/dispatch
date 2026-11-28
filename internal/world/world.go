@@ -21,6 +21,7 @@ import (
 	"github.com/kapetan-io/dispatch/internal/inbox"
 	"github.com/kapetan-io/dispatch/internal/linear"
 	"github.com/kapetan-io/dispatch/internal/localticket"
+	"github.com/kapetan-io/dispatch/internal/machine"
 	"github.com/kapetan-io/dispatch/internal/pullrequest"
 	"github.com/kapetan-io/dispatch/internal/sessionlog"
 	"github.com/kapetan-io/dispatch/internal/stackrecord"
@@ -299,27 +300,16 @@ func Refresh(ctx context.Context, src Sources, scope Scope, prev World, parts Pa
 	if parts&FromLocal != 0 || prev.At.IsZero() {
 		parts |= FromLocal | FromLocalTickets
 		w.MultiplexerErr, w.PoolErrs, w.UnreadRepos, w.Trees = nil, map[string]error{}, map[string]bool{}, nil
-		readCtx, done := bound(ctx)
-		snap, err := src.Multiplexer.Read(readCtx)
-		done()
-		if err != nil {
+		local := machine.Local{Multiplexer: src.Multiplexer, Pool: src.Treehouse, Repos: scope.Repos, ReadLimit: ReadDeadline}
+		reading := local.Read(ctx)
+		if err := reading.MultiplexerErr; err != nil {
 			if !src.Tolerant {
 				return w, err
 			}
-			w.MultiplexerErr = fmt.Errorf("%s unread: %w", src.Multiplexer.Name(), err)
+			w.MultiplexerErr = fmt.Errorf("%s unread: %w", local.Name(), err)
 		}
-		w.Snapshot = snap
-		readErrs := map[string]error{}
-		for label, repo := range scope.Repos {
-			readCtx, done := bound(ctx)
-			trees, err := src.Treehouse.Trees(readCtx, repo.Path)
-			done()
-			if err != nil {
-				readErrs[label] = treehouse.StatusError(repo.Path, err)
-				continue
-			}
-			w.Trees = append(w.Trees, trees...)
-		}
+		w.Snapshot, w.Trees = reading.Snapshot, reading.Trees
+		readErrs := reading.PoolErrs
 		w.readBranches(ctx, src, scope)
 		// A repo whose pool can't be read holds back only its own tickets, so one
 		// moved clone doesn't stop launches in every other repo.
@@ -551,7 +541,7 @@ func (w *World) joinWorker(src Sources, scope Scope, t ticket.Ticket) {
 		wk.UnconfirmedSince = at.UnixMilli()
 		// A Claude stuck at a startup dialog after its launcher died reports no status.
 		// Reading it idle lets close-unconfirmed-worker recover it.
-		if wk.noStatus {
+		if !wk.StatusKnown() {
 			wk.State = Idle
 		}
 	}

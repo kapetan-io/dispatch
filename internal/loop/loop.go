@@ -48,8 +48,7 @@ type Options struct {
 	// Typed is what dispatch sent or typed into workers, which the loop compares with the commands the hooks report.
 	Typed *typed.Log
 	// HTTP is how a rule's then reaches the services config.toml names.
-	HTTP        httpservice.Services
-	Multiplexer herdr.Multiplexer
+	HTTP httpservice.Services
 	// Usage reports the Linear calls made so far.
 	Usage func() linear.Stats
 	// Viewer names the Linear user whose tickets are tracked.
