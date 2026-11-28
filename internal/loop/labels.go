@@ -9,6 +9,7 @@ import (
 	"github.com/kapetan-io/dispatch/internal/config"
 	"github.com/kapetan-io/dispatch/internal/executor"
 	"github.com/kapetan-io/dispatch/internal/herdr"
+	"github.com/kapetan-io/dispatch/internal/machine"
 	"github.com/kapetan-io/dispatch/internal/pullrequest"
 	"github.com/kapetan-io/dispatch/internal/sessionlog"
 	"github.com/kapetan-io/dispatch/internal/ticket"
@@ -28,7 +29,9 @@ const (
 	emojiWaiting          = "💤"
 )
 
-type rename struct{ id, label string }
+// rename is one label to set: id is the workspace or tab the multiplexer showed, which the loop
+// remembers a sent rename under, and tree is the worker's, which finds it on its machine.
+type rename struct{ id, label, tree string }
 
 func workerOf(wd world.World, ticket string) string {
 	return string(wd.WorkerOf(ticket).State)
@@ -70,7 +73,7 @@ func (l *Loop) workspaceRenames() (workspaces, tabs []rename) {
 		have, ok := current[w.WorkspaceID]
 		want := label(emoji, t)
 		if w.WorkspaceID != "" && ok && l.differs(w.WorkspaceID, have, want) {
-			workspaces = append(workspaces, rename{w.WorkspaceID, want})
+			workspaces = append(workspaces, rename{w.WorkspaceID, want, w.TreePath})
 		}
 	}
 	for _, t := range wd.Tickets {
@@ -87,7 +90,7 @@ func (l *Loop) workspaceRenames() (workspaces, tabs []rename) {
 		}
 		if scope.Is(t, ticket.InProgress) || scope.Is(t, ticket.InReview) || scope.Is(t, ticket.NeedsHuman) {
 			if have, ok := currentTabs[w.TabID]; ok && w.TabID != "" && l.differs(w.TabID, have, tabLabel(t)) {
-				tabs = append(tabs, rename{w.TabID, tabLabel(t)})
+				tabs = append(tabs, rename{w.TabID, tabLabel(t), w.TreePath})
 			}
 		}
 	}
@@ -300,22 +303,30 @@ func (l *Loop) renameWorkspaces() {
 		l.renaming[r.id] = r.label
 	}
 	l.renames++
+	wd := l.wd
 	go func() {
 		ctx, cancel := context.WithTimeout(l.runCtx, executor.DefaultDeadline)
 		defer cancel()
 		for _, r := range workspaces {
-			if err := l.o.Multiplexer.RenameWorkspace(ctx, r.id, r.label); err != nil {
-				_, _ = fmt.Fprintf(l.o.Err, "dispatch: while renaming workspace %s: %v\n", r.id, err)
-			}
+			l.relabel(ctx, wd, r, machine.Labels{Workspace: r.label})
 		}
 		for _, r := range tabs {
-			if err := l.o.Multiplexer.RenameTab(ctx, r.id, r.label); err != nil {
-				_, _ = fmt.Fprintf(l.o.Err, "dispatch: while renaming tab %s: %v\n", r.id, err)
-			}
+			l.relabel(ctx, wd, r, machine.Labels{Tab: r.label})
 		}
 		select {
 		case l.inbox <- renameDone{}:
 		case <-l.stopped:
 		}
 	}()
+}
+
+// relabel sets one label through the worker's machine, as wd saw it.
+func (l *Loop) relabel(ctx context.Context, wd world.World, r rename, labels machine.Labels) {
+	m, ref, err := l.o.Executor.MachineOn(r.tree, wd)
+	if err == nil {
+		err = m.Label(ctx, ref, labels)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(l.o.Err, "dispatch: %v\n", err)
+	}
 }

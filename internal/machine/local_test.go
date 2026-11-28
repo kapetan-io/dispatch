@@ -1,0 +1,140 @@
+package machine_test
+
+// Package exception: the Machine port's contract runs against each adapter, so the remote one is
+// held to what the local one does.
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/kapetan-io/dispatch/internal/config"
+	"github.com/kapetan-io/dispatch/internal/dispatchdb"
+	"github.com/kapetan-io/dispatch/internal/environment"
+	"github.com/kapetan-io/dispatch/internal/harness"
+	"github.com/kapetan-io/dispatch/internal/harnesstest"
+	"github.com/kapetan-io/dispatch/internal/herdrtest"
+	"github.com/kapetan-io/dispatch/internal/journal"
+	"github.com/kapetan-io/dispatch/internal/launcher"
+	"github.com/kapetan-io/dispatch/internal/machine"
+	"github.com/kapetan-io/dispatch/internal/machinetest"
+	"github.com/kapetan-io/dispatch/internal/ticketbranch"
+	"github.com/kapetan-io/dispatch/internal/treehousetest"
+	"github.com/kapetan-io/dispatch/internal/typed"
+	"github.com/kapetan-io/dispatch/internal/workers"
+)
+
+func TestLocalMachine(t *testing.T) {
+	for _, sc := range machinetest.Scenarios {
+		t.Run(sc.Name, func(t *testing.T) {
+			t.Parallel()
+			sc.Run(t, localSubject(t))
+		})
+	}
+}
+
+const repoLabel = "dispatch"
+
+// localSubject is the machine dispatch run is on, over the herdr, treehouse and harness fakes, with
+// the real launcher and a real git repo whose pool holds two trees.
+func localSubject(t *testing.T) machinetest.Subject {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	repo := filepath.Join(root, "repo")
+	require.NoError(t, os.MkdirAll(repo, 0o755))
+	git(t, repo, "init", "-q", "-b", "main")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("contract\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "treehouse.toml"), []byte("max_trees = 4\n"), 0o644))
+	git(t, repo, "add", ".")
+	git(t, repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+
+	j := &journal.Journal{}
+	mux, pool, fake := herdrtest.New(j), treehousetest.New(j), harnesstest.New()
+	for _, name := range []string{"tree1", "tree2"} {
+		tree := filepath.Join(root, name)
+		git(t, repo, "worktree", "add", "-q", "--detach", tree)
+		pool.AddTree(repo, tree)
+	}
+	file, err := dispatchdb.Open(dispatchdb.Options{StateDir: filepath.Join(root, "state")})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	rows, sent := workers.New(file), &typed.Log{}
+	for _, ticket := range []string{"ENG-1", "ENG-2"} {
+		require.NoError(t, rows.Ensure(ticket, repoLabel, time.Now()))
+	}
+	env := environment.Process().With("HOME", root)
+	local := &machine.Local{
+		Multiplexer: mux, Pool: pool, Repos: config.Repos{repoLabel: {Path: repo}},
+		Launcher: launcher.New(launcher.Options{
+			PluginRoot: "/plugin", Multiplexer: mux, Treehouse: pool, Workers: rows, Branches: ticketbranch.New(file),
+			Typed: sent, Env: env, Pace: time.Millisecond, PreflightTimeout: time.Second,
+		}),
+		Harnesses: harness.Registry{harnesstest.Kind: fake}, PluginRoot: "/plugin",
+		Workers: rows, Env: env, StateDir: filepath.Join(root, "state"), Typed: sent,
+	}
+	view := func() machine.View {
+		reading := local.Read(context.Background())
+		require.NoError(t, reading.MultiplexerErr)
+		snap, err := rows.Snapshot()
+		require.NoError(t, err)
+		return machine.View{Snapshot: reading.Snapshot, Trees: reading.Trees, Rows: snap, Recorded: true}
+	}
+	workerOf := func(ticket string) machine.Worker {
+		if all := view().WorkersOf(ticket); len(all) > 0 {
+			return all[0]
+		}
+		return machine.Worker{State: machine.NoWorker}
+	}
+	sessions := map[string]string{}
+	return machinetest.Subject{
+		Repo: repoLabel,
+		Read: func() machine.Machine { return local.Seen(view()) },
+		Started: func(ticket string) {
+			// The fake harness delivers only to a session it opened, as a real Claude opens its own.
+			sessions[ticket] = fake.Open()
+			mux.SetSession(workerOf(ticket).PaneID, sessions[ticket])
+		},
+		Delivered: func(ticket string) []string { return fake.Delivered(sessions[ticket]) },
+		Labels: func(ticket string) machine.Labels {
+			wk, v := workerOf(ticket), view()
+			var got machine.Labels
+			for _, ws := range v.Snapshot.Workspaces {
+				if ws.ID == wk.WorkspaceID {
+					got.Workspace = ws.Label
+				}
+			}
+			for _, tab := range v.Snapshot.Tabs {
+				if tab.ID == wk.TabID {
+					got.Tab = tab.Label
+				}
+			}
+			return got
+		},
+		Running: func(ticket string) bool { return workerOf(ticket).State != machine.NoWorker },
+		Holds: func(ticket string) bool {
+			for _, tree := range view().Trees {
+				if tree.LeaseHolder == ticket {
+					return true
+				}
+			}
+			return false
+		},
+		Dirty: func(ticket string) {
+			require.NoError(t, os.WriteFile(filepath.Join(workerOf(ticket).TreePath, "README.md"), []byte("changed\n"), 0o644))
+		},
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+}

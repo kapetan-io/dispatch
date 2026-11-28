@@ -116,7 +116,7 @@ One value in the world, with the time it was first seen at that value (its `sinc
 _Avoid_: field, property
 
 **Unknown**:
-A fact whose read failed or came back cut short, such as a PR's `ready` and `waitingOn` while GitHub is still computing whether a PR whose last read was ready merges cleanly. A `whenever` rule that reads one holds for that record, and an `on` rule drops its event, so a failed read never counts as "no". A failed inbox read is the exception: it keeps the last good items known, because nothing else points at an inbox item. A failed read of a clone's remote follows it and keeps that clone's last good repo. A failed read of local tickets makes local ticket records unknown and leaves Linear's alone, and the reverse, because worker, tree and PR records point at tickets of both systems.
+A fact whose read failed or came back cut short, such as a PR's `ready` and `waitingOn` while GitHub is still computing whether a PR whose last read was ready merges cleanly. A `whenever` rule that reads one holds for that record, and an `on` rule drops its event, so a failed read never counts as "no". A failed inbox read is the exception: it keeps the last good items known, because nothing else points at an inbox item. A failed read of a clone's remote follows it and keeps that clone's last good repo. A failed read of local tickets makes local ticket records unknown and leaves Linear's alone, and the reverse, because worker, tree and PR records point at tickets of both systems. Unknown is per machine: an unread machine makes its own workers' facts unknown and leaves every other machine's alone.
 _Avoid_: missing, empty, null
 
 **Cycle**:
@@ -226,8 +226,32 @@ The ticket's place on a tree it holds: the tree, the workspace showing that tree
 _Avoid_: agent (herdr's word for any terminal agent, kept inside the herdr adapter; dispatch's word is harness), runner, executor, session (a session is one harness run inside the worker)
 
 **Worker row**:
-The database's record of a worker: its ticket and repo, its tree, its kickoff record, its Stop records and closing messages. A resync deletes a row whose tree no longer holds the ticket's lease and writes `worker_gone` to history.
+The database's record of a worker: its ticket and repo, its tree, its kickoff record, its Stop records and closing messages. A resync deletes a row whose tree no longer holds the ticket's lease and writes `worker_gone` to history. Its `where` names the worker's machine, `local` for the one `dispatch run` is on. A remote worker's row also holds its worker id, the `reports` cursor into its outbox and the hash of its token.
 _Avoid_: worker record (what a rule reads, built from the worker row and live reads), lease
+
+**Machine**:
+Where workers run: the one `dispatch run` is on, or a remote machine. A worker row's `where` names it, and a worker stays on its machine until Return.
+_Avoid_: place, host, node, target
+
+**Remote machine**:
+A machine the user set up by hand, named under `[machines.<name>]` and reached through its Rex server. Dispatch starts nothing long-lived there.
+_Avoid_: sandbox, VM, remote (which is a clone's git remote)
+
+**Unread**:
+A machine whose latest read failed, or that has not been read since this `dispatch run` started. Every fact of its workers is unknown.
+_Avoid_: down, offline
+
+**Worker id**:
+A random value a remote worker's row gets when it is created. It names the worker's outbox and tree record, and every call to the machine carries it.
+_Avoid_: key, generation
+
+**Outbox**:
+The directory on a remote machine where a worker's reports (Stop, prompt, ask) wait in order until `dispatch run` reads them. One per worker, deleted at Return.
+_Avoid_: spool, queue
+
+**Build**:
+The stamp `make install` writes into the dispatch binary, the commit plus a hash of the diff for a modified tree. Two machines work together only when their stamps are equal, and a binary with no stamp matches nothing.
+_Avoid_: version, release
 
 **Branch row**:
 The database's record of a ticket's branch in one repo, with its stack record when stacked. A launch writes it before it leases a tree, marked "not created yet" until a read shows the branch exists. A resync deletes the row of a gone branch once no ticket system lists its ticket.
@@ -238,7 +262,7 @@ The database's note, per repo, that the git config keys and leases an earlier di
 _Avoid_: migrated flag
 
 **Tree**:
-A git worktree in a repo's treehouse pool, leased or not; a rule reads which from its `leased` fact. A ticket leases one and holds it under the ticket id until it is returned.
+A git worktree in a repo's treehouse pool, leased or not; a rule reads which from its `leased` fact. A ticket leases one and holds it under the ticket id until it is returned. A remote worker's tree is a tree record named `<machine>:<worker id>`, which says nothing about a worktree.
 _Avoid_: worktree and checkout (the tools' words, used inside the tool adapters and for a plain git worktree of a repo), lease (the lease is the holding, not the tree), slot (room in the pool)
 
 **Harness**:
@@ -294,7 +318,7 @@ Closing a worker's workspace, which ends its session and keeps its tree, so a re
 _Avoid_: kill, stop (a Stop is a turn ending)
 
 **Return**:
-Giving a tree back to its treehouse pool once no worker runs in it, unless its ticket is In Progress or In Review (a relaunch resumes in the tree that holds the lease), or is a Todo child of an In Progress parent that is not a design ticket (a held tree marks the child paused on purpose). dispatch closes the workspace on the tree, deletes its untracked files, and returns it with its uncommitted changes discarded. The ticket's branch and its commits stay, pushed or not, because treehouse returns a tree by detaching HEAD. Before a return that discards anything, dispatch comments on the ticket naming the branch and what is discarded. A rule's return without `discard: true` is refused instead while the tree has uncommitted changes or commits that no remote has. Either way a return is refused when an untracked nested repository survives the deletion (git clean skips it, and a return would discard it), and the refusal's detail says why. A return is refused for a tree no worker row names. It deletes the tree's session logs, and after the return the worker row with its Stop records, closing messages and kickoff record. A Stop that ended before a worker row was made is ignored, so a Stop reported late never reaches the next worker in the tree.
+Giving a tree back to its treehouse pool once no worker runs in it, unless its ticket is In Progress or In Review (a relaunch resumes in the tree that holds the lease), or is a Todo child of an In Progress parent that is not a design ticket (a held tree marks the child paused on purpose). dispatch closes the workspace on the tree, deletes its untracked files, and returns it with its uncommitted changes discarded. The ticket's branch and its commits stay, pushed or not, because treehouse returns a tree by detaching HEAD. Before a return that discards anything, dispatch comments on the ticket naming the branch and what is discarded. A rule's return without `discard: true` is refused instead while the tree has uncommitted changes or commits that no remote has. Either way a return is refused when an untracked nested repository survives the deletion (git clean skips it, and a return would discard it), and the refusal's detail says why. A return is refused for a tree no worker row names. It deletes the tree's session logs, and after the return the worker row with its Stop records, closing messages and kickoff record. A Stop that ended before a worker row was made is ignored, so a Stop reported late never reaches the next worker in the tree. Each return counts toward the repo's pool returns (see Memory).
 _Avoid_: free, delete (the untracked files are deleted, the tree is not)
 
 **Action**:
@@ -318,7 +342,7 @@ The reconcile loop `dispatch run` keeps going: one goroutine that takes one even
 _Avoid_: supervisor, daemon, dispatcher (the whole program)
 
 **Memory**:
-What the world remembers across a restart (`world.Memory`): each fact's value and its `since`, keyed by record kind, id and field, and each ticket's previous status, waiting time, pool returns and children. Each cycle carries it forward, and a fact keeps its `since` only while the same key holds the same value.
+What the world remembers across a restart (`world.Memory`): each fact's value and its `since`, keyed by record kind, id and field, and each ticket's previous status, waiting time, pool returns and children. A repo's pool returns count the trees that came back to its pool, whoever returned them, and on a remote machine they also rise when its reading lists fewer leases for the repo than its last one did; that number carries while the machine is unread. Each cycle carries it forward, and a fact keeps its `since` only while the same key holds the same value.
 _Avoid_: state, cache, "held in memory" (the World entry's sense, meaning the running process)
 
 **History**:
@@ -346,7 +370,7 @@ A case in a `*.test.ts` file that `dispatch rules test` runs. It sets up a world
 _Avoid_: contract scenario (a tool fake against its adapter), unit test
 
 **Stop record**:
-The latest turn end of each worker session, from the harness's report through `dispatch record-stop`, which finds the harness from the terminal the hook runs in (`HC_TERMINAL_ID` under the Herdr app, `HERDR_PANE_ID` under the herdr TUI, `REX_SESSION` with `REX_BLOCK` under Rex), saying whether background tasks were still running. It is kept in the worker row and deleted with it at the return. A report for no worker is dropped, and a turn end from before the worker row was made is ignored.
+The latest turn end of each worker session, from the harness's report through `dispatch record-stop`, which finds the harness from the terminal the hook runs in (`HC_TERMINAL_ID` under the Herdr app, `HERDR_PANE_ID` under the herdr TUI, `REX_SESSION` with `REX_BLOCK` under Rex), saying whether background tasks were still running. It is kept in the worker row and deleted with it at the return. A report for no worker is dropped, and a turn end from before the worker row was made is ignored. A remote worker's arrives through its outbox.
 _Avoid_: stop file, turn (the session log keeps every turn)
 
 **Ticket system**:
