@@ -562,7 +562,9 @@ func (r Repos) AddReviewClones() {
 
 // checkReviewDirs refuses a review_dir that would make a review clone dispatch can't keep apart
 // from another repo: one that shares a clone, one that shares its repo's pool, or one whose label
-// a table already holds. Paths compare as written after cleaning, as checkPaths does.
+// a table already holds. Paths compare as written after cleaning, as checkPaths does. checkPaths
+// would also refuse a shared clone once AddReviewClones has run, but its message names two repo
+// tables where this one names the review_dir.
 func (r Repos) checkReviewDirs() error {
 	owner := map[string]string{}
 	for _, label := range r.Labels() {
