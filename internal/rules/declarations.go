@@ -411,7 +411,7 @@ func configDeclaration(rules config.Rules) string {
 	for _, f := range configFields(reflect.TypeFor[config.Config](), rules) {
 		fmt.Fprintf(&b, "    /** %s */\n    %s: %s;\n", configDocs[f.name], f.name, f.ts)
 	}
-	b.WriteString("    /** True when config.toml has a [repos.<label>] table of this name, or a table whose review_dir makes a review clone labeled <label>-review of that name, and false for undefined. */\n    hasRepo(label: string | undefined): boolean;\n  }\n")
+	b.WriteString("    /** True when label names a [repos.<label>] table or a review clone (<label>-review of a table with review_dir), and false for undefined. */\n    hasRepo(label: string | undefined): boolean;\n  }\n")
 	return b.String()
 }
 

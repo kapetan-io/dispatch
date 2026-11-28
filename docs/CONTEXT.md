@@ -73,8 +73,7 @@ A `[repos.<label>]` table in `config.toml`, holding a repo's `path` and every pe
 _Avoid_: repo config, repo entry
 
 **Review clone**:
-The second clone of a repo, named by `review_dir`, whose tree pool peer reviews draw from. Its repo label is the repo's label followed by `-review`.
-_Avoid_: review repo, second repo
+The second clone of a repo, named by `review_dir`, with a tree pool of its own that peer reviews draw from. Its repo label is the repo's label followed by `-review`.
 
 **Listed author**:
 A GitHub login in a repo's `ignore_comment_authors`. Dispatch and the worker act as if nothing it posts exists.
@@ -102,7 +101,6 @@ _Avoid_: review alone, PR review (a session's review of a dispatch worker's own 
 
 **Verdict**:
 The one of `needs-human-review`, `ai-approved` and `could-not-review` a peer review pass ends with, set as a label on the pull request and an attribute on the ticket.
-_Avoid_: result, outcome
 
 **Review question**:
 A review or comment that asks rather than claims. The worker answers a question about what the code does, and sends a question needing a product decision to the user.

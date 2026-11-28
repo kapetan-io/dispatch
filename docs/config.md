@@ -348,7 +348,7 @@ Anywhere else it fails with `dispatch: /tmp is not inside a repo under [repos] i
 
 ### Review clone
 
-A repo with `review_dir` gets a second repo entry, labeled with the repo's label followed by `-review`. Its path is the `review_dir`, and every other setting is copied from the repo's table, except `review_dir`. Anything keyed by a repo label then treats the review clone as a repo of its own: a ticket names it, a worker leases a tree from its pool, and the tree returns there. You make the clone yourself.
+A repo with `review_dir` gets a second repo entry, labeled with the repo's label followed by `-review`. Its path is the `review_dir`, and every other setting, `worker` and `design` included, is copied from the repo's table, except `review_dir`. Anything keyed by a repo label then treats the review clone as a repo of its own: a ticket names it, a worker leases a tree from its pool, and the tree returns there. You make the clone yourself.
 
 ```toml
 [repos.querator]
@@ -367,7 +367,6 @@ The entry has no table in config.toml, so:
 - An inbox item about the repo's GitHub repo has `repo = "querator"`, never `querator-review`, though both clones' remotes name it.
 - `dispatch repo-settings` run inside the review clone prints the `[repos.querator]` table.
 - Nothing prevents a Linear or build ticket from naming `querator-review`, and its build worker then runs in the review clone.
-- The review clone takes its repo's `worker` harness.
 
 The load fails on a `review_dir` that is, after `~` expands, the `path` of any repo or another repo's `review_dir`, on one whose directory name is the same as its own repo's `path` directory name (treehouse names a pool by directory name and origin, so both clones would share one pool), and on one whose `<label>-review` matches a `[repos]` table, ignoring case. Dispatch does not check that the review clone's remote names the same GitHub repo.
 

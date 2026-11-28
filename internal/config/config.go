@@ -160,12 +160,12 @@ type Repo struct {
 	// design workers launch on. Unset or empty means the [rules] value.
 	Worker string `toml:"worker,omitempty"`
 	Design string `toml:"design,omitempty"`
-	// ReviewDir is a second clone of the same repo, whose tree pool peer reviews draw from. Load
-	// turns it into a repo entry of its own, labeled ReviewLabel(label). Unset or empty means none.
+	// ReviewDir is a second clone of the same repo, with its own tree pool. Load turns it into a
+	// repo entry of its own, labeled ReviewLabel(label). Unset or empty means none.
 	ReviewDir string `toml:"review_dir,omitempty"`
-	// reviewOf is the label of the repo whose review_dir made this entry, empty for a table
+	// reviewCloneOf is the label of the repo this entry is the review clone of, empty for a table
 	// config.toml has. It is unexported so that neither TOML nor ctx.config ever carries it.
-	reviewOf string `toml:"-" ctx:"-"`
+	reviewCloneOf string `toml:"-" ctx:"-"`
 }
 
 // ReviewSuffix ends the label of the repo entry a review_dir makes.
@@ -176,10 +176,10 @@ func ReviewLabel(label string) string {
 	return label + ReviewSuffix
 }
 
-// ReviewOf returns the label of the repo whose review_dir made this entry, and false for a
+// ReviewCloneOf returns the label of the repo this entry is the review clone of, and false for a
 // table config.toml has.
-func (r Repo) ReviewOf() (string, bool) {
-	return r.reviewOf, r.reviewOf != ""
+func (r Repo) ReviewCloneOf() (string, bool) {
+	return r.reviewCloneOf, r.reviewCloneOf != ""
 }
 
 // DefaultGithubRemote is the remote an inbox item's repo is matched against when GithubRemote is unset.
@@ -534,20 +534,26 @@ func (r Repos) checkPaths() error {
 
 // AddReviewClones adds a repo entry for each review_dir: labeled ReviewLabel of its repo's label,
 // with the review_dir as its path and every other setting copied from its repo except review_dir.
-// A table config.toml already has under that label wins, which only history replay can meet,
-// because Load refuses such a config.
+// A table already under that label wins. Load refuses that config, so only a config read back
+// from history by Parse has one. Review clones added before are dropped first, so a repo that no
+// longer sets review_dir loses its clone.
 func (r Repos) AddReviewClones() {
+	for label, repo := range r {
+		if _, ok := repo.ReviewCloneOf(); ok {
+			delete(r, label)
+		}
+	}
 	for _, label := range r.Labels() {
 		repo := r[label]
 		if repo.ReviewDir == "" {
 			continue
 		}
 		review := ReviewLabel(label)
-		if existing, ok := r[review]; ok && existing.reviewOf == "" {
+		if _, ok := r[review]; ok {
 			continue
 		}
 		clone := repo
-		clone.Path, clone.ReviewDir, clone.reviewOf = repo.ReviewDir, "", label
+		clone.Path, clone.ReviewDir, clone.reviewCloneOf = repo.ReviewDir, "", label
 		clone.IgnoreCommentAuthors = slices.Clone(repo.IgnoreCommentAuthors)
 		clone.ApprovalChecks = slices.Clone(repo.ApprovalChecks)
 		r[review] = clone

@@ -80,7 +80,7 @@ const peekReviewClone = `whenever({ name: "peek", each: "ticket", if: () => true
     String(ctx.config.repos["dispatch-review"]?.auto_merge),
   ].join(" "), { once: ["peek", t.id] }) });`
 
-func TestRulesSeeAReviewCloneAsARepoWithItsParentsSettings(t *testing.T) {
+func TestRulesSeeAReviewCloneAsARepoWithItsReposSettings(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
 	d := newDispatch(t, dispatchOptions{
@@ -115,14 +115,6 @@ func TestRulesSeeNoReviewCloneWhenReviewDirIsUnsetOrEmpty(t *testing.T) {
 			assert.Equal(t, []string{test.want}, d.Followed.Told())
 		})
 	}
-}
-
-// reviewCloneOf makes a second clone of the dispatch repo, named dispatch-review, with the same origin.
-func reviewCloneOf(t *testing.T, d *Dispatch) string {
-	t.Helper()
-	review := filepath.Join(d.dir, "dispatch-review")
-	cloneAt(t, review, map[string]string{"origin": "git@github.com:acme/widgets.git"})
-	return review
 }
 
 func TestAnInboxItemOfARepoWithAReviewCloneCarriesTheRepoLabel(t *testing.T) {
@@ -215,7 +207,7 @@ whenever({ name: "clone", each: "dispatch", if: (_, ctx) => ctx.config.hasRepo("
 	files["clone.test.ts"] = `import { scenario, pool, inbox, rulesFrom } from "dispatch/testing";
 const rules = rulesFrom("./dispatch");
 
-scenario(rules, "a review clone is a repo whose inbox items carry its parent's label", s => {
+scenario(rules, "a review clone is a repo whose inbox items carry its repo's label", s => {
   s.config({ http: { sentry: { baseUrl: "https://sentry.test/api/0" } }, repos: { dispatch: { reviewDir: "/work/dispatch-review" } } });
   s.given(pool("dispatch", { github: "acme/widgets" }), pool("dispatch-review", { github: "acme/widgets" }), inbox("t1", { repoName: "acme/widgets" }));
   s.start();
@@ -235,6 +227,89 @@ scenario(rules, "without reviewDir there is no review clone", s => {
 	res := d.Run("rules", "test")
 
 	require.NoError(t, res.Err, res.Stdout)
-	assert.Contains(t, res.Stdout, "ok   clone.test.ts: a review clone is a repo whose inbox items carry its parent's label")
+	assert.Contains(t, res.Stdout, "ok   clone.test.ts: a review clone is a repo whose inbox items carry its repo's label")
 	assert.Contains(t, res.Stdout, "ok   clone.test.ts: without reviewDir there is no review clone")
+}
+
+func TestRulesSeeNoMarkThatAReviewCloneIsDerived(t *testing.T) {
+	t.Parallel()
+	review := filepath.Join(t.TempDir(), "dispatch-review")
+	d := newDispatch(t, dispatchOptions{
+		Rules: rule(`whenever({ name: "keys", each: "ticket", if: () => true,
+  then: (t, ctx) => ctx.notify.queueSend(t, [
+    Object.keys(ctx.config.repos["dispatch"] ?? {}).sort().join(","),
+    Object.keys(ctx.config.repos["dispatch-review"] ?? {}).sort().join(","),
+  ].join(" "), { once: ["keys", t.id] }) });`),
+		RepoSettings: "review_dir = \"" + review + "\"\n",
+	})
+	d.Linear.Tickets(ticket("ENG-1", "In Progress", "dispatch"))
+
+	d.Tick()
+
+	const keys = "approval_checks,auto_merge,design,github_remote,ignore_comment_authors,ignore_optional_checks,open_pr_as,path,review_dir,worker"
+	assert.Equal(t, []string{keys + " " + keys}, d.Followed.Told())
+}
+
+func TestReplayDerivesAReviewCloneFromARecordedConfigThatLoadWouldRefuse(t *testing.T) {
+	t.Parallel()
+	review := filepath.Join(t.TempDir(), "dispatch-review")
+	d := newDispatch(t, dispatchOptions{RepoSettings: "review_dir = \"" + review + "\"\n"})
+	d.Linear.Tickets(ticket("ENG-1", "In Progress", "dispatch"))
+	d.Tick()
+	d.Stop()
+	// A review_dir equal to its repo's path, which Load refuses and Parse must still read.
+	d.EditHistory(`review_dir = \"`+review+`\"`, `review_dir = \"`+d.Repo+`\"`)
+
+	cycles, matched := replayOf(t, d)
+
+	assert.Positive(t, cycles)
+	assert.Equal(t, cycles, matched)
+}
+
+func TestARuleScenarioThatSetsReviewDirGetsItsReposSettingsAtTheReviewDir(t *testing.T) {
+	t.Parallel()
+	files := rule(`
+whenever({ name: "clone", each: "dispatch",
+  if: (_, ctx) => ctx.config.repos["dispatch-review"]?.path === "/work/dispatch-review" && ctx.config.repos["dispatch-review"]?.auto_merge === true && ctx.config.repos["dispatch-review"]?.review_dir === "",
+  then: (_, ctx) => ctx.http.queuePost("sentry", "/clone", {}, { once: ["clone"] }) });`)
+	files["clone.test.ts"] = `import { scenario, rulesFrom } from "dispatch/testing";
+const rules = rulesFrom("./dispatch");
+
+scenario(rules, "the review clone has its repo's settings at the review dir", s => {
+  s.config({ http: { sentry: { baseUrl: "https://sentry.test/api/0" } }, repos: { dispatch: { autoMerge: true, reviewDir: "/work/dispatch-review" } } });
+  s.start();
+  s.expect([["clone", "post", "sentry"]]);
+});
+`
+	d := newDispatch(t, dispatchOptions{Rules: files})
+	d.Services.Sentry()
+
+	res := d.Run("rules", "test")
+
+	require.NoError(t, res.Err)
+	assert.Contains(t, res.Stdout, "ok   clone.test.ts: the review clone has its repo's settings at the review dir")
+}
+
+func TestARuleScenarioThatUnsetsReviewDirLosesTheReviewClone(t *testing.T) {
+	t.Parallel()
+	files := rule(`
+whenever({ name: "clone", each: "dispatch", if: (_, ctx) => ctx.config.hasRepo("dispatch-review"),
+  then: (_, ctx) => ctx.http.queuePost("sentry", "/clone", {}, { once: ["clone"] }) });`)
+	files["clone.test.ts"] = `import { scenario, rulesFrom } from "dispatch/testing";
+const rules = rulesFrom("./dispatch");
+
+scenario(rules, "a later config without reviewDir has no review clone", s => {
+  s.config({ http: { sentry: { baseUrl: "https://sentry.test/api/0" } }, repos: { dispatch: { reviewDir: "/work/dispatch-review" } } });
+  s.config({ repos: { dispatch: { autoMerge: true } } });
+  s.start();
+  s.expect([]);
+});
+`
+	d := newDispatch(t, dispatchOptions{Rules: files})
+	d.Services.Sentry()
+
+	res := d.Run("rules", "test")
+
+	require.NoError(t, res.Err, res.Stdout)
+	assert.Contains(t, res.Stdout, "ok   clone.test.ts: a later config without reviewDir has no review clone")
 }

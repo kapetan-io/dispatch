@@ -239,7 +239,7 @@ declare module "dispatch" {
     readonly title: string;
     /** GitHub's subject.url, an API URL, undefined when GitHub gives none. */
     readonly apiUrl: string | undefined;
-    /** The [repos.<label>] whose chosen remote names repoName, never a review clone's <label>-review, whose remote names its repo's. Unknown when more than one clone's chosen remote names it. */
+    /** The [repos.<label>] whose chosen remote names repoName, never a review clone's label, though its remote names the same GitHub repo. Unknown when more than one clone's chosen remote names it. */
     readonly repo: string | undefined;
   }
   /** A comment posted on a ticket, the payload of comment.posted. Only a rule scenario (dispatch rules test) raises it today. */
@@ -311,7 +311,7 @@ declare module "dispatch" {
     http: { [label: string]: { base_url: string } };
     /** The [rules] table, which holds the keys the shipped rules and your own rules read. A key the file lacks throws when read. */
     rules: { "blocked_renotify_minutes": number; "design_model": string; "launch_failure_limit": number; "nudge_limit": number; "worker_model": string; [key: string]: unknown };
-    /** True when config.toml has a [repos.<label>] table of this name, or a table whose review_dir makes a review clone labeled <label>-review of that name, and false for undefined. */
+    /** True when label names a [repos.<label>] table or a review clone (<label>-review of a table with review_dir), and false for undefined. */
     hasRepo(label: string | undefined): boolean;
   }
   /** What makes an action run once: the topic and the values that must change before it runs again. */

@@ -331,8 +331,8 @@ func FromWorld(w world.World, cfg config.Config, led *ledger.Ledger, viewer stri
 	s.add(s.dispatch)
 	labels := map[string][]string{}
 	for label, name := range w.Remotes {
-		// A review clone's remote names its parent's GitHub repo, and the item belongs to the parent.
-		if _, derived := cfg.Repos[label].ReviewOf(); derived {
+		// A review clone's remote names its repo's GitHub repo, and the item belongs to that repo.
+		if _, clone := cfg.Repos[label].ReviewCloneOf(); clone {
 			continue
 		}
 		labels[strings.ToLower(name)] = append(labels[strings.ToLower(name)], label)
