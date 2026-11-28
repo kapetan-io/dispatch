@@ -102,7 +102,7 @@ type localAs struct {
 
 // worker is the worker the ref names, false when the view shows no workspace on its tree.
 func (s localAs) worker(ref Ref) (Worker, bool) {
-	wk, ok := s.v.workerFor(ref, s.l.RepoAt)
+	wk, ok := s.v.workerFor(ref)
 	return wk, ok && wk.WorkspaceID != ""
 }
 
@@ -180,12 +180,9 @@ func (s localAs) Close(ctx context.Context, ref Ref) (string, error) {
 // and untracked files; the ticket's branch and its commits stay, since treehouse returns a tree
 // by detaching HEAD.
 func (s localAs) Return(ctx context.Context, ref Ref, discard bool) (Returned, error) {
-	tree, ok := s.v.treeOf(ref, s.l.RepoAt)
+	tree, ok := s.v.treeOf(ref)
 	if !ok {
-		if ref.Worker != "" {
-			return Returned{}, fmt.Errorf("%s is not in a pool dispatch read", ref.Worker)
-		}
-		return Returned{}, fmt.Errorf("no tree of %s in %s is in a pool dispatch read", ref.Ticket, ref.Repo)
+		return Returned{}, fmt.Errorf("%s is not in a pool dispatch read", ref.Worker)
 	}
 	path := tree.Path
 	if id := onTree(tree, s.v.Snapshot).WorkspaceID; id != "" {

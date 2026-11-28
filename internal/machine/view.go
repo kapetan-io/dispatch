@@ -142,32 +142,19 @@ func (v View) RefOn(tree string, repoAt func(dir string) string) (Ref, bool) {
 	return Ref{}, false
 }
 
-// treeOf is the tree the ref names, false when the view lists none. A ref with no Worker names
-// the ticket's first worker in the repo.
-func (v View) treeOf(ref Ref, repoAt func(dir string) string) (treehouse.Tree, bool) {
+// treeOf is the tree the ref names, false when the view lists none.
+func (v View) treeOf(ref Ref) (treehouse.Tree, bool) {
 	for _, t := range v.Trees {
 		if ref.Worker != "" && t.Path == ref.Worker {
 			return t, true
-		}
-	}
-	if ref.Worker != "" {
-		return treehouse.Tree{}, false
-	}
-	for _, wk := range v.WorkersOf(ref.Ticket) {
-		if r, ok := v.RefOn(wk.TreePath, repoAt); ok && r.Repo == ref.Repo {
-			for _, t := range v.Trees {
-				if t.Path == wk.TreePath {
-					return t, true
-				}
-			}
 		}
 	}
 	return treehouse.Tree{}, false
 }
 
 // workerFor is the worker on the tree the ref names, false when the view lists no such tree.
-func (v View) workerFor(ref Ref, repoAt func(dir string) string) (Worker, bool) {
-	t, ok := v.treeOf(ref, repoAt)
+func (v View) workerFor(ref Ref) (Worker, bool) {
+	t, ok := v.treeOf(ref)
 	if !ok {
 		return Worker{}, false
 	}

@@ -97,6 +97,18 @@ func localSubject(t *testing.T) (machinetest.Subject, *localParts) {
 	return machinetest.Subject{
 		Repo: repoLabel,
 		Read: func() machine.Machine { return local.As(view()) },
+		Ref: func(ticket string) machine.Ref {
+			v := view()
+			for _, tree := range v.Trees {
+				if tree.LeaseHolder == ticket {
+					ref, ok := v.RefOn(tree.Path, local.RepoAt)
+					require.True(t, ok)
+					return ref
+				}
+			}
+			require.Failf(t, "no tree", "%s holds no tree", ticket)
+			return machine.Ref{}
+		},
 		Started: func(ticket string) {
 			// The fake harness delivers only to a session it opened, as a real Claude opens its own.
 			sessions[ticket] = fake.Open()

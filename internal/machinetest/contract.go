@@ -19,6 +19,8 @@ type Subject struct {
 	Repo string
 	// Read is the machine as it shows now. A machine acts on what its last read showed.
 	Read func() machine.Machine
+	// Ref names the ticket's launched worker as the laptop's worker row for it would.
+	Ref func(ticket string) machine.Ref
 	// Started finishes what a launched worker does on its own once its program runs, such as
 	// opening its session.
 	Started func(ticket string)
@@ -49,8 +51,11 @@ func launch(t *testing.T, s Subject, ticket string) machine.Ref {
 	require.NoError(t, err)
 	require.Equal(t, launcher.StatusOK, r.Status, r.Detail)
 	s.Started(ticket)
-	return machine.Ref{Ticket: ticket, Repo: s.Repo}
+	return s.Ref(ticket)
 }
+
+// unheld is a worker name no machine holds.
+const unheld = "no-such-worker"
 
 // Scenarios is the contract for machine.Machine.
 var Scenarios = []Scenario{
@@ -65,7 +70,7 @@ var Scenarios = []Scenario{
 	{Name: "DeliverToNoWorkerSendsNothing", Run: func(t *testing.T, s Subject) {
 		launch(t, s, "ENG-1")
 
-		err := s.Read().Deliver(context.Background(), machine.Ref{Ticket: "ENG-2", Repo: s.Repo}, "hello")
+		err := s.Read().Deliver(context.Background(), machine.Ref{Ticket: "ENG-2", Repo: s.Repo, Worker: unheld}, "hello")
 
 		require.ErrorIs(t, err, machine.ErrNoWorker)
 		assert.Empty(t, s.Delivered("ENG-1"))
@@ -91,7 +96,7 @@ var Scenarios = []Scenario{
 		launch(t, s, "ENG-1")
 		before := s.Labels("ENG-1")
 
-		err := s.Read().Label(context.Background(), machine.Ref{Ticket: "ENG-2", Repo: s.Repo}, machine.Labels{Workspace: "ENG-2", Tab: "ENG-2"})
+		err := s.Read().Label(context.Background(), machine.Ref{Ticket: "ENG-2", Repo: s.Repo, Worker: unheld}, machine.Labels{Workspace: "ENG-2", Tab: "ENG-2"})
 
 		require.ErrorIs(t, err, machine.ErrNoWorker)
 		assert.Equal(t, before, s.Labels("ENG-1"))
@@ -119,7 +124,7 @@ var Scenarios = []Scenario{
 	{Name: "CloseOfNoWorkerClosesNothing", Run: func(t *testing.T, s Subject) {
 		launch(t, s, "ENG-1")
 
-		closed, err := s.Read().Close(context.Background(), machine.Ref{Ticket: "ENG-2", Repo: s.Repo})
+		closed, err := s.Read().Close(context.Background(), machine.Ref{Ticket: "ENG-2", Repo: s.Repo, Worker: unheld})
 
 		require.NoError(t, err)
 		assert.Empty(t, closed)

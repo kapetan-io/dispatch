@@ -33,8 +33,9 @@ type Machine interface {
 }
 
 // Ref names one worker: the ticket, the label of its repo's [repos.<label>] table, and Worker, the
-// machine's own name for it. The local machine names a worker by its tree's path, since one ticket
-// can hold two trees in a repo. An empty Worker means the ticket's first worker in the repo.
+// machine's own name for it. A machine acts only on the worker Worker names, and on none when it
+// holds no such worker. The local machine names a worker by its tree's path, since one ticket can
+// hold two trees in a repo.
 type Ref struct {
 	Ticket string
 	Repo   string
