@@ -21,6 +21,10 @@ func repoSettings(ctx context.Context, opts Options) error {
 	if !ok {
 		return fmt.Errorf("%s is not inside a repo under [repos] in %s", opts.Dir, opts.ConfigPath)
 	}
+	// A review clone has no table of its own in config.toml, so it prints the one it came from.
+	if parent, ok := repo.ReviewOf(); ok {
+		label, repo = parent, cfg.Repos[parent]
+	}
 	table, err := repo.Encode(label)
 	if err != nil {
 		return err

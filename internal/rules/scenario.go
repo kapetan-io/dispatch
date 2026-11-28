@@ -648,9 +648,13 @@ func (s *scenario) applyConfig(m map[string]any) {
 					if b, ok := fields["openPrAs"].(string); ok {
 						repo.OpenPRAs = b
 					}
+					if dir, ok := fields["reviewDir"].(string); ok {
+						repo.ReviewDir = dir
+					}
 				}
 				s.cfg.Repos[label] = repo
 			}
+			s.cfg.Repos.AddReviewClones()
 		case "http":
 			table, _ := v.(map[string]any)
 			for name, settings := range table {

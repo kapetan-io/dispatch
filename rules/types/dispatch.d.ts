@@ -239,7 +239,7 @@ declare module "dispatch" {
     readonly title: string;
     /** GitHub's subject.url, an API URL, undefined when GitHub gives none. */
     readonly apiUrl: string | undefined;
-    /** The [repos.<label>] whose chosen remote names repoName. Unknown when more than one clone's chosen remote names it. */
+    /** The [repos.<label>] whose chosen remote names repoName, never a review clone's <label>-review, whose remote names its repo's. Unknown when more than one clone's chosen remote names it. */
     readonly repo: string | undefined;
   }
   /** A comment posted on a ticket, the payload of comment.posted. Only a rule scenario (dispatch rules test) raises it today. */
@@ -303,15 +303,15 @@ declare module "dispatch" {
     dispatch: { rules: string; max_in_progress: number; resync: string };
     /** The [history] table. dir is where dispatch writes its history, rotate how old a segment gets before a new one starts, and keep how long old segments last. */
     history: { dir: string; rotate: string; keep: string };
-    /** The [repos.<label>] tables by label: each repo's path, how it opens PRs, and its review and auto-merge settings. */
-    repos: { [label: string]: { path: string; open_pr_as: string; ignore_comment_authors: string[]; ignore_optional_checks: boolean; approval_checks: string[]; auto_merge: boolean; github_remote: string; worker: string; design: string } };
+    /** The [repos.<label>] tables by label: each repo's path, how it opens PRs, its review and auto-merge settings, and its review_dir. A review_dir adds an entry labeled <label>-review, with the review_dir as its path and the other settings copied from its repo. */
+    repos: { [label: string]: { path: string; open_pr_as: string; ignore_comment_authors: string[]; ignore_optional_checks: boolean; approval_checks: string[]; auto_merge: boolean; github_remote: string; worker: string; design: string; review_dir: string } };
     /** The [plugins.*] tables: the Linear teams, ai label and status names, the herdr plugin root, and which of github, treehouse, notify and local are on. */
     plugins: { linear: { teams: string[]; ai_label: string; repo_label_group: string; statuses: { todo: string; close_parent: string; blocker_done: string; in_progress: string; in_review: string; needs_human: string; finished: string[]; paused: string[] } }; herdr: { plugin_root: string }; github: {  }; treehouse: {  }; notify: {  }; local: {  } };
     /** The [http.<name>] tables by name, each with the base_url of a service rules call. */
     http: { [label: string]: { base_url: string } };
     /** The [rules] table, which holds the keys the shipped rules and your own rules read. A key the file lacks throws when read. */
     rules: { "blocked_renotify_minutes": number; "design_model": string; "launch_failure_limit": number; "nudge_limit": number; "worker_model": string; [key: string]: unknown };
-    /** True when config.toml has a [repos.<label>] table of this name, false for undefined. */
+    /** True when config.toml has a [repos.<label>] table of this name, or a table whose review_dir makes a review clone labeled <label>-review of that name, and false for undefined. */
     hasRepo(label: string | undefined): boolean;
   }
   /** What makes an action run once: the topic and the values that must change before it runs again. */
