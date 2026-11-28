@@ -348,7 +348,7 @@ Anywhere else it fails with `dispatch: /tmp is not inside a repo under [repos] i
 
 ### Review clone
 
-A repo with `review_dir` gets a second repo entry, labeled with the repo's label followed by `-review`. Its path is the `review_dir`, and every other setting, `worker` and `design` included, is copied from the repo's table, except `review_dir`. Anything keyed by a repo label then treats the review clone as a repo of its own: a ticket names it, a worker leases a tree from its pool, and the tree returns there. You make the clone yourself.
+A repo with `review_dir` gets a review clone, a repo of its own under [repos] with no table in config.toml, labeled with the repo's label followed by `-review`. Its path is the `review_dir`, and every other setting, `worker` and `design` included, is copied from the repo's table, except `review_dir`. Anything keyed by a repo label then treats the review clone as a repo of its own: a ticket names it, a worker leases a tree from its pool, and the tree returns there. You make the clone yourself.
 
 ```toml
 [repos.querator]
@@ -361,7 +361,7 @@ $ dispatch ticket create local --repo querator-review --title 'Review kapetan-io
 LOC-7
 ```
 
-The entry has no table in config.toml, so:
+Because the review clone has no table:
 
 - `ctx.config.hasRepo("querator-review")` is true, and `ctx.config.repos["querator-review"]` holds the copied settings, with the `review_dir` as its `path`. A rule names the review clone as `label + "-review"` after reading `ctx.config.repos[label].review_dir`.
 - An inbox item about the repo's GitHub repo has `repo = "querator"`, never `querator-review`, though both clones' remotes name it.

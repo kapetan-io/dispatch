@@ -160,15 +160,15 @@ type Repo struct {
 	// design workers launch on. Unset or empty means the [rules] value.
 	Worker string `toml:"worker,omitempty"`
 	Design string `toml:"design,omitempty"`
-	// ReviewDir is a second clone of the same repo, with its own tree pool. Load turns it into a
-	// repo entry of its own, labeled ReviewLabel(label). Unset or empty means none.
+	// ReviewDir is a second clone of the same repo, with its own tree pool. Load adds it to Repos
+	// as a repo of its own, labeled ReviewLabel(label). Unset or empty means none.
 	ReviewDir string `toml:"review_dir,omitempty"`
 	// reviewCloneOf is the label of the repo this entry is the review clone of, empty for a table
 	// config.toml has. It is unexported so that neither TOML nor ctx.config ever carries it.
 	reviewCloneOf string `toml:"-" ctx:"-"`
 }
 
-// ReviewSuffix ends the label of the repo entry a review_dir makes.
+// ReviewSuffix ends the label of the review clone a review_dir makes.
 const ReviewSuffix = "-review"
 
 // ReviewLabel is the label of the review clone of the repo labeled label.
@@ -532,10 +532,10 @@ func (r Repos) checkPaths() error {
 	return nil
 }
 
-// AddReviewClones adds a repo entry for each review_dir: labeled ReviewLabel of its repo's label,
+// AddReviewClones adds a repo to r for each review_dir: labeled ReviewLabel of its repo's label,
 // with the review_dir as its path and every other setting copied from its repo except review_dir.
-// A table already under that label wins. Load refuses that config, so only a config read back
-// from history by Parse has one. Review clones added before are dropped first, so a repo that no
+// A table already under that label wins. Load refuses that config, so only Parse, reading
+// history, and a rule scenario meet one. Review clones added before are dropped first, so a repo that no
 // longer sets review_dir loses its clone.
 func (r Repos) AddReviewClones() {
 	for label, repo := range r {

@@ -313,3 +313,26 @@ scenario(rules, "a later config without reviewDir has no review clone", s => {
 	require.NoError(t, res.Err, res.Stdout)
 	assert.Contains(t, res.Stdout, "ok   clone.test.ts: a later config without reviewDir has no review clone")
 }
+
+func TestARuleScenarioWithATableUnderTheReviewCloneLabelKeepsTheTable(t *testing.T) {
+	t.Parallel()
+	files := rule(`
+whenever({ name: "table", each: "dispatch", if: (_, ctx) => ctx.config.repos["dispatch-review"]?.path === "/work/dispatch-review" && ctx.config.repos["dispatch-review"]?.auto_merge === true,
+  then: (_, ctx) => ctx.http.queuePost("sentry", "/table", {}, { once: ["table"] }) });`)
+	files["clone.test.ts"] = `import { scenario, rulesFrom } from "dispatch/testing";
+const rules = rulesFrom("./dispatch");
+
+scenario(rules, "a table under the review clone's label wins over the review clone", s => {
+  s.config({ http: { sentry: { baseUrl: "https://sentry.test/api/0" } }, repos: { dispatch: { reviewDir: "/elsewhere/clone" }, "dispatch-review": { autoMerge: true } } });
+  s.start();
+  s.expect([["table", "post", "sentry"]]);
+});
+`
+	d := newDispatch(t, dispatchOptions{Rules: files})
+	d.Services.Sentry()
+
+	res := d.Run("rules", "test")
+
+	require.NoError(t, res.Err, res.Stdout)
+	assert.Contains(t, res.Stdout, "ok   clone.test.ts: a table under the review clone's label wins over the review clone")
+}
