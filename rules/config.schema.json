@@ -223,6 +223,9 @@
           "path": {
             "type": "string"
           },
+          "review_dir": {
+            "type": "string"
+          },
           "worker": {
             "type": "string"
           }

@@ -397,7 +397,7 @@ func tsType(t reflect.Type, ref string) string {
 var configDocs = map[string]string{
 	"dispatch": "The [dispatch] table. max_in_progress is the most workers running at once and resync how often every source is re-read.",
 	"history":  "The [history] table. dir is where dispatch writes its history, rotate how old a segment gets before a new one starts, and keep how long old segments last.",
-	"repos":    "The [repos.<label>] tables by label: each repo's path, how it opens PRs, and its review and auto-merge settings.",
+	"repos":    "The [repos.<label>] tables by label: each repo's path, how it opens PRs, its review and auto-merge settings, and its review_dir. A review_dir adds an entry labeled <label>-review, with the review_dir as its path and the other settings copied from its repo.",
 	"plugins":  "The [plugins.*] tables: the Linear teams, ai label and status names, the herdr plugin root, and which of github, treehouse, notify and local are on.",
 	"http":     "The [http.<name>] tables by name, each with the base_url of a service rules call.",
 	"rules":    "The [rules] table, which holds the keys the shipped rules and your own rules read. A key the file lacks throws when read.",
@@ -411,7 +411,7 @@ func configDeclaration(rules config.Rules) string {
 	for _, f := range configFields(reflect.TypeFor[config.Config](), rules) {
 		fmt.Fprintf(&b, "    /** %s */\n    %s: %s;\n", configDocs[f.name], f.name, f.ts)
 	}
-	b.WriteString("    /** True when config.toml has a [repos.<label>] table of this name, false for undefined. */\n    hasRepo(label: string | undefined): boolean;\n  }\n")
+	b.WriteString("    /** True when label names a [repos.<label>] table or a review clone (<label>-review of a table with review_dir), and false for undefined. */\n    hasRepo(label: string | undefined): boolean;\n  }\n")
 	return b.String()
 }
 

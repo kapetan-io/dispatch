@@ -71,9 +71,10 @@ auto_merge = false
 github_remote = ""
 worker = ""
 design = ""
+review_dir = ""
 ```
 
-Repos have no default, so the block shows one repo with every setting at its default, and `path` is required. Without any `[repos.<label>]` table, every In Progress ticket escalates to Needs Human because its repo isn't configured. A leading `~` in `dispatch.rules`, `history.dir`, `plugins.herdr.plugin_root`, `plugins.rex.plugin_root`, `plugins.local.path` and in every repo's `path` expands to your home directory.
+Repos have no default, so the block shows one repo with every setting at its default, and `path` is required. Without any `[repos.<label>]` table, every In Progress ticket escalates to Needs Human because its repo isn't configured. A leading `~` in `dispatch.rules`, `history.dir`, `plugins.herdr.plugin_root`, `plugins.rex.plugin_root`, `plugins.local.path` and in every repo's `path` and `review_dir` expands to your home directory.
 
 ## `[dispatch]`
 
@@ -326,8 +327,9 @@ auto_merge = true
 | `github_remote` | none | The remote of this clone whose GitHub repo an inbox item must name for the item's `repo` to be this label. Unset (or `""`) means `origin`, so a clone with `origin` and `upstream` matches only `origin`'s repo. A fork clone whose inbox items come from the upstream repo sets `"upstream"`. A remote that is missing or not on github.com matches nothing. Dispatch reads it with `git config` only while a loaded rule runs over `inbox`. See [Reading the GitHub inbox](rules.md#reading-the-github-inbox). |
 | `worker` | none | The harness table, written `harness.<name>`, that this repo's build workers launch on. Unset (or `""`) means the `[rules]` value. See [`[harness.<name>]`](#harnessname). `dispatch repo-settings` prints nothing for a key that is unset. |
 | `design` | none | The same for the workers of `design` and `design-review` tickets. |
+| `review_dir` | none | A second clone of the same repo, with its own `treehouse.toml`, so its workers draw trees from a pool of their own. See [Review clone](#review-clone). Unset (or `""`) means the repo has none. |
 
-The load fails, naming the repo and the fix, on a `label = "path"` entry under `[repos]`, a table without `path`, two tables with one `path`, an unknown key in a table, an `open_pr_as` other than `"open"` or `"draft"`, and a top-level `auto_merge`.
+The load fails, naming the repo and the fix, on a `label = "path"` entry under `[repos]`, a table without `path`, two tables with one `path`, an unknown key in a table, an `open_pr_as` other than `"open"` or `"draft"`, a top-level `auto_merge`, and a `review_dir` the [Review clone](#review-clone) section refuses.
 
 Inside a configured repo's clone or a worktree of it, `dispatch repo-settings` prints that repo's table with every setting at its effective value, in a form the config accepts:
 
@@ -343,6 +345,30 @@ auto_merge = true
 ```
 
 Anywhere else it fails with `dispatch: /tmp is not inside a repo under [repos] in /Users/you/.config/dispatch/config.toml`.
+
+### Review clone
+
+A repo with `review_dir` gets a review clone, a repo of its own under [repos] with no table in config.toml, labeled with the repo's label followed by `-review`. Its path is the `review_dir`, and every other setting, `worker` and `design` included, is copied from the repo's table, except `review_dir`. Anything keyed by a repo label then treats the review clone as a repo of its own: a ticket names it, a worker leases a tree from its pool, and the tree returns there. You make the clone yourself.
+
+```toml
+[repos.querator]
+path = "~/Development/querator"
+review_dir = "~/Development/querator-review"
+```
+
+```
+$ dispatch ticket create local --repo querator-review --title 'Review kapetan-io/querator#279'
+LOC-7
+```
+
+Because the review clone has no table:
+
+- `ctx.config.hasRepo("querator-review")` is true, and `ctx.config.repos["querator-review"]` holds the copied settings, with the `review_dir` as its `path`. A rule names the review clone as `label + "-review"` after reading `ctx.config.repos[label].review_dir`.
+- An inbox item about the repo's GitHub repo has `repo = "querator"`, never `querator-review`, though both clones' remotes name it.
+- `dispatch repo-settings` run inside the review clone prints the `[repos.querator]` table.
+- Nothing prevents a Linear or build ticket from naming `querator-review`, and its build worker then runs in the review clone.
+
+The load fails on a `review_dir` that is, after `~` expands, the `path` of any repo or another repo's `review_dir`, on one whose directory name is the same as its own repo's `path` directory name (treehouse names a pool by directory name and origin, so both clones would share one pool), and on one whose `<label>-review` matches a `[repos]` table, ignoring case. Dispatch does not check that the review clone's remote names the same GitHub repo.
 
 ## Auto-merge
 

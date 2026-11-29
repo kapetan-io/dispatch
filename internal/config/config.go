@@ -160,6 +160,26 @@ type Repo struct {
 	// design workers launch on. Unset or empty means the [rules] value.
 	Worker string `toml:"worker,omitempty"`
 	Design string `toml:"design,omitempty"`
+	// ReviewDir is a second clone of the same repo, with its own tree pool. Load adds it to Repos
+	// as a repo of its own, labeled ReviewLabel(label). Unset or empty means none.
+	ReviewDir string `toml:"review_dir,omitempty"`
+	// reviewCloneOf is the label of the repo this entry is the review clone of, empty for a table
+	// config.toml has. It is unexported so that neither TOML nor ctx.config ever carries it.
+	reviewCloneOf string `toml:"-" ctx:"-"`
+}
+
+// ReviewSuffix ends the label of the review clone a review_dir makes.
+const ReviewSuffix = "-review"
+
+// ReviewLabel is the label of the review clone of the repo labeled label.
+func ReviewLabel(label string) string {
+	return label + ReviewSuffix
+}
+
+// ReviewCloneOf returns the label of the repo this entry is the review clone of, and false for a
+// table config.toml has.
+func (r Repo) ReviewCloneOf() (string, bool) {
+	return r.reviewCloneOf, r.reviewCloneOf != ""
 }
 
 // DefaultGithubRemote is the remote an inbox item's repo is matched against when GithubRemote is unset.
@@ -335,8 +355,15 @@ func parse(text, path string, env environment.Environment, kinds []string, check
 	for _, label := range c.Repos.Labels() {
 		repo := c.Repos[label]
 		repo.Path = env.ExpandHome(repo.Path)
+		repo.ReviewDir = env.ExpandHome(repo.ReviewDir)
 		c.Repos[label] = repo
 	}
+	if checkPaths {
+		if err := c.Repos.checkReviewDirs(); err != nil {
+			return Config{}, fmt.Errorf("while reading config %s: %w", path, err)
+		}
+	}
+	c.Repos.AddReviewClones()
 	if checkPaths {
 		if err := c.Repos.checkPaths(); err != nil {
 			return Config{}, fmt.Errorf("while reading config %s: %w", path, err)
@@ -501,6 +528,64 @@ func (r Repos) checkPaths() error {
 			return fmt.Errorf("repos.%s and repos.%s have the same path %s: give each repo its own clone", first, label, path)
 		}
 		owner[path] = label
+	}
+	return nil
+}
+
+// AddReviewClones adds a repo to r for each review_dir: labeled ReviewLabel of its repo's label,
+// with the review_dir as its path and every other setting copied from its repo except review_dir.
+// A table already under that label wins. Load refuses that config, so only Parse, reading
+// history, and a rule scenario meet one. Review clones added before are dropped first, so a repo that no
+// longer sets review_dir loses its clone.
+func (r Repos) AddReviewClones() {
+	for label, repo := range r {
+		if _, ok := repo.ReviewCloneOf(); ok {
+			delete(r, label)
+		}
+	}
+	for _, label := range r.Labels() {
+		repo := r[label]
+		if repo.ReviewDir == "" {
+			continue
+		}
+		review := ReviewLabel(label)
+		if _, ok := r[review]; ok {
+			continue
+		}
+		clone := repo
+		clone.Path, clone.ReviewDir, clone.reviewCloneOf = repo.ReviewDir, "", label
+		clone.IgnoreCommentAuthors = slices.Clone(repo.IgnoreCommentAuthors)
+		clone.ApprovalChecks = slices.Clone(repo.ApprovalChecks)
+		r[review] = clone
+	}
+}
+
+// checkReviewDirs refuses a review_dir that would make a review clone dispatch can't keep apart
+// from another repo: one that shares a clone, one that shares its repo's pool, or one whose label
+// a table already holds. Paths compare as written after cleaning, as checkPaths does. checkPaths
+// would also refuse a shared clone once AddReviewClones has run, but its message names two repo
+// tables where this one names the review_dir.
+func (r Repos) checkReviewDirs() error {
+	owner := map[string]string{}
+	for _, label := range r.Labels() {
+		owner[filepath.Clean(r[label].Path)] = "repos." + label + ".path"
+	}
+	for _, label := range r.Labels() {
+		repo := r[label]
+		if repo.ReviewDir == "" {
+			continue
+		}
+		dir := filepath.Clean(repo.ReviewDir)
+		if first, ok := owner[dir]; ok {
+			return fmt.Errorf("repos.%s.review_dir and %s are the same directory %s: give the review clone its own directory", label, first, dir)
+		}
+		owner[dir] = "repos." + label + ".review_dir"
+		if name := filepath.Base(dir); name == filepath.Base(filepath.Clean(repo.Path)) {
+			return fmt.Errorf("repos.%s.review_dir %s has the same directory name as repos.%s.path, and treehouse names a pool by directory name and origin, so both clones would share one pool: give the review clone another directory name, such as %s%s", label, dir, label, name, ReviewSuffix)
+		}
+		if table, _, ok := r.Find(ReviewLabel(label)); ok {
+			return fmt.Errorf("repos.%s.review_dir names a review clone labeled %s, and [repos.%s] already holds that label: rename that table or remove review_dir", label, ReviewLabel(label), table)
+		}
 	}
 	return nil
 }

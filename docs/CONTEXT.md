@@ -72,6 +72,9 @@ _Avoid_: fake claude (that name belongs to the `scripts/shims/claude` test)
 A `[repos.<label>]` table in `config.toml`, holding a repo's `path` and every per-repo setting. A table with only `path` behaves as dispatch did before per-repo settings.
 _Avoid_: repo config, repo entry
 
+**Review clone**:
+The second clone of a repo, named by `review_dir`, with a tree pool of its own that peer reviews draw from. Its repo label is the repo's label followed by `-review`.
+
 **Listed author**:
 A GitHub login in a repo's `ignore_comment_authors`. Dispatch and the worker act as if nothing it posts exists.
 _Avoid_: bot, ignored bot (some bots, such as CodeRabbit, are not listed and still count)
@@ -91,6 +94,13 @@ _Avoid_: PR state (GitHub's `state` is OPEN for a draft too)
 **PR review**:
 A session's report, made with `dispatch review start`, that it is reviewing one head of an In Review ticket's PR. It shows 🔍 until `dispatch review done`, a push, or an hour.
 _Avoid_: review alone (a GitHub review posted under the owner's login, which `pr.approved` reads)
+
+**Peer review**:
+A review a worker makes of a pull request a teammate opened, tracked by a local ticket labeled `review` whose `pr` attribute names the pull request.
+_Avoid_: review alone, PR review (a session's review of a dispatch worker's own PR)
+
+**Verdict**:
+The one of `needs-human-review`, `ai-approved` and `could-not-review` a peer review pass ends with, set as a label on the pull request and an attribute on the ticket.
 
 **Review question**:
 A review or comment that asks rather than claims. The worker answers a question about what the code does, and sends a question needing a product decision to the user.
@@ -386,7 +396,7 @@ A key-value pair on a ticket, beside its labels, that a rule reads as `t.attribu
 _Avoid_: field, property (both name a fact), metadata, tag
 
 **Start PR**:
-A PR a local ticket names, whose head the ticket's own branch starts at.
+A PR a local ticket names, whose head the ticket's own branch starts at. A rule file the user imports may nudge about a Start PR and finish its ticket by it, as `rules/peer-review.ts` does. Go and the shipped rules never do.
 _Avoid_: base PR, stack parent (a ticket a branch is stacked on)
 
 **Job**:

@@ -59,7 +59,7 @@ func TestingDeclarations() string {
   }): Fixture;
   export type Expected = [rule: string, receipt: string, subject: string, ...rest: string[]];
   export interface Scenario {
-    config(c: { maxInProgress?: number; rules?: Record<string, unknown>; http?: Record<string, { baseUrl: string }>; repos?: Record<string, { autoMerge?: boolean; openPrAs?: "open" | "draft" }> }): void;
+    config(c: { maxInProgress?: number; rules?: Record<string, unknown>; http?: Record<string, { baseUrl: string }>; repos?: Record<string, { autoMerge?: boolean; openPrAs?: "open" | "draft"; reviewDir?: string }> }): void;
     given(...fixtures: Fixture[]): void;
     see(...fixtures: Fixture[]): void;
     land(receipt: string, subject: string, o?: { outcome?: "done" | "refused" | "failed"; detail?: string }): void;
