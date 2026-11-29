@@ -65,14 +65,14 @@ Review a ready PR as `dispatch:dispatch` says, without asking first, then `dispa
 
 ## Peer reviews
 
-A peer review is a local ticket labeled `review` whose worker reviews a teammate's PR (`docs/peer-review.md`). Its worker settles with the user, in its own window, what gets posted, so never tell it to post and never review its PR yourself. Report the open ones grouped by verdict, reading each ticket's `verdict` attribute, which wins over the PR's label:
+A peer review ticket is a local ticket labeled `review` whose worker reviews a teammate's PR (`docs/peer-review.md`). Its worker settles with the user, in its own window, what gets posted, so never tell it to post and never review its PR yourself. Report the open ones grouped by verdict, reading each ticket's `verdict` attribute, which wins over the PR's label:
 
 ```
 dispatch ticket list --label review --attr verdict=needs-human-review    # then ai-approved, could-not-review
 dispatch ticket show LOC-7                                                # its latest "Verdict" comment
 ```
 
-A `needs-human-review` or `could-not-review` one needs the user, and so does one in Needs Human whatever its verdict, since dispatch launches no worker there. An `ai-approved` one does not. An open one in none of those lists has no verdict yet, since its first pass hasn't ended (`dispatch ticket list --label review`).
+A `needs-human-review` or `could-not-review` one needs the user, and so does one in Needs Human whatever its verdict, since dispatch launches no worker there. An `ai-approved` one does not. An open one in none of those lists has no verdict yet, since its first peer review pass hasn't ended (`dispatch ticket list --label review`).
 
 When the user asks for a peer review of a teammate's PR, file one only if `dispatch.ts` in the rules directory (`[dispatch].rules` in the config) imports `./peer-review`, since otherwise no worker ever launches for it. Search first, finished tickets included, and create only when nothing prints. `pr` is `owner/name#N` in lowercase, and `--repo` is the repo's label followed by `-review`:
 

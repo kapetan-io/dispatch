@@ -10,8 +10,8 @@ import { launchAs, launchFailures, launchFailureLimit, stoppedSinceLastNudge } f
 
 const GITHUB = "github";
 
-// A peer review is a local ticket labeled review whose pr attribute names the PR as owner/name#N, in
-// lowercase: GitHub matches repo names ignoring case and a ticket search matches attributes exactly.
+// A peer review ticket is a local ticket labeled review whose pr attribute names the PR as owner/name#N.
+// The rules file it in lowercase and match it ignoring case, as GitHub matches repo names.
 const isPeerReview = (t: Ticket) => t.system === "local" && t.hasLabel("review") && t.attributes.pr !== undefined;
 
 // The review clone of a repo label, undefined when the repo sets no review_dir.
@@ -53,8 +53,9 @@ whenever({
   then: (item, ctx) => {
     const number = Number(item.apiUrl!.match(/\/pulls\/(\d+)$/)![1]);
     const pr = `${item.repoName.toLowerCase()}#${number}`;
-    // Finished tickets count, so a PR gets one review for its life, across restarts and rotations.
-    if (ctx.ticket.search({ labels: ["review"], attributes: { pr } }).length > 0) return;
+    // Finished tickets count, so a PR gets one peer review ticket for its life, across restarts and
+    // rotations. The search matches pr ignoring case, since a ticket filed by hand may spell it otherwise.
+    if (ctx.ticket.search({ labels: ["review"] }).some(f => f.attributes.pr?.toLowerCase() === pr)) return;
     const body = read(ctx, prPath(pr)).body as PullRequest;
     const me = (read(ctx, "/user").body as { login: string }).login;
     if (body.state !== "open" || body.draft || isBot(body.user) || body.user.login.toLowerCase() === me.toLowerCase()) return;
@@ -84,9 +85,9 @@ whenever({
   then: (t, ctx) => { ctx.http.get(GITHUB, prPath(t.attributes.pr)); },
 });
 
-// It reads no GitHub, so a failed read never stops a launch or relaunch. Uncapped, so a review
-// worker never takes a max_in_progress slot. The key carries the pool's returns, so a full review
-// pool is tried again once a tree comes back.
+// It reads no GitHub, so a failed read never stops a launch or relaunch. Uncapped, so a peer
+// review worker never takes a max_in_progress slot. The key carries the pool's returns, so a full
+// review clone's pool is tried again once a tree comes back.
 whenever({
   name: "launch-peer-review",
   each: "ticket",
@@ -99,8 +100,8 @@ whenever({
 });
 
 // Held by an-asking-worker-is-left-alone (asks.ts) and a-worker-finishes-its-message-first (nudges.ts).
-// The worker records the head it reviewed at the end of each pass, so a head it recorded is never
-// nudged about again, even after a history rotation drops the key.
+// The worker records the head it reviewed at the end of each peer review pass, so a head it
+// recorded is never nudged about again, even after a history rotation drops the key.
 whenever({
   name: "nudge-peer-review-push",
   each: "ticket",

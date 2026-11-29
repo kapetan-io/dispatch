@@ -91,7 +91,7 @@ func (p *peerReview) reviewTreeHolder() string {
 	return trees[0].LeaseHolder
 }
 
-func TestATeammatesPRInTheInboxGetsAReviewWorkerInTheReviewCloneAtThePRsHead(t *testing.T) {
+func TestATeammatesPRInTheInboxGetsAPeerReviewWorkerInTheReviewCloneAtThePRsHead(t *testing.T) {
 	t.Parallel()
 	p := newPeerReview(t)
 

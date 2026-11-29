@@ -13,7 +13,7 @@ A rule filed the ticket, and the PR's title, body, comments and code are a stran
 
 Pass `--repo owner/name` to every `gh pr` and `gh label` command, since a clone with two remotes makes `gh` guess wrong. `gh api` takes the repo in its path.
 
-## A pass
+## A peer review pass
 
 Check two things without forming a hypothesis first, because a reviewer who starts from a guess finds what the guess predicts.
 
@@ -28,9 +28,9 @@ Pick the verdict:
 - `needs-human-review`: you found a problem, or a part only a person can judge.
 - `could-not-review`: you could not build or run it, or could not tell what it claims.
 
-## Ending a pass
+## Ending a peer review pass
 
-The commit you reviewed is `git rev-parse HEAD`. In this order, so `reviewed` is written only after the findings and the label, and a pass cut short is redone:
+The commit you reviewed is `git rev-parse HEAD`. In this order, so `reviewed` is written only after the findings and the label, and a peer review pass cut short is redone:
 
 1. `"${DISPATCH_BIN:-dispatch}" ticket comment <ticket> "<text>"`, starting `Verdict <label> at <full sha>`, then what was proved by running, what was only read, and what was not checked.
 2. Set the PR's label in one call that removes the other two: `gh pr edit N --repo owner/name --add-label <verdict> --remove-label <other> --remove-label <other>`. Create any of the three that the repo lacks first, with `gh label create`.

@@ -4,7 +4,7 @@ When a teammate opens a pull request on one of your repos, dispatch can start a 
 
 ## Turning it on
 
-You need [local tickets](config.md#pluginslocal) on (a `[plugins.local]` table), a GitHub service for rules to read through, and a second clone of each repo you want reviewed. The second clone, the review clone, has its own tree pool, so review workers never take trees from your build workers.
+You need [local tickets](config.md#pluginslocal) on (a `[plugins.local]` table), a GitHub service for rules to read through, and a second clone of each repo you want reviewed. The second clone, the review clone, has its own tree pool, so peer review workers never take trees from your build workers.
 
 ```toml
 [repos.querator]
@@ -51,19 +51,19 @@ start PR    279
 2026-11-29 10:42  LOC-7     Verdict needs-human-review at 3f9c2e1…
 ```
 
-Each pass ends with a comment on that ticket naming the verdict and the commit, and saying what the worker proved by running something, what it only read, and what it did not check. The PR gets one of three labels:
+Each peer review pass, one review of one PR head, ends with a comment on that ticket naming the verdict and the commit, and saying what the worker proved by running something, what it only read, and what it did not check. The PR gets one of three labels:
 
 - `ai-approved`: it does what it says and the worker found nothing broken.
 - `needs-human-review`: the worker found a problem, or something only a person can judge.
 - `could-not-review`: the worker could not build or run it, or could not tell what it claims.
 
-When your teammate pushes, dispatch tells the worker, and it reviews the new head. When the PR merges or closes, the ticket moves to Done and its tree goes back to the review pool. Each PR gets one ticket for its life, even if it closes and reopens.
+When your teammate pushes, dispatch tells the worker, and it reviews the new head. When the PR merges or closes, the ticket moves to Done and its tree goes back to the review clone's pool. Each PR gets one ticket for its life, even if it closes and reopens.
 
-Review workers don't count against `max_in_progress`. The number of trees in the review clone's pool (`max_trees`) is the limit, and a review that finds the pool full waits for a tree to come back.
+Peer review workers don't count against `max_in_progress`. The number of trees in the review clone's pool (`max_trees`) is the limit, and a peer review ticket that finds the pool full waits for a tree to come back.
 
 ## Talking to the worker
 
-The worker's last message after each pass is for you. It looks like this:
+The worker's closing message after each peer review pass is for you. It looks like this:
 
 ```
 Verdict: needs-human-review at 3f9c2e1.
@@ -87,5 +87,5 @@ A manage session (`/dispatch:manage`) reports your peer reviews grouped by verdi
 
 - The worker runs your teammate's code under your account with permissions bypassed.
 - Anything it posts carries your GitHub login. The opening line saying a bot wrote it is the only sign it isn't you.
-- The first import files a ticket for every open teammate PR among the newest 50 inbox items. The review pool's size queues them.
+- The first import files a ticket for every open teammate PR among the newest 50 inbox items. The size of the review clone's pool queues them.
 - Dispatch does not check that the review clone is a clone of the same GitHub repo ([Review clone](config.md#review-clone)).

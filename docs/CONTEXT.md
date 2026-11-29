@@ -96,8 +96,16 @@ A session's report, made with `dispatch review start`, that it is reviewing one 
 _Avoid_: review alone (a GitHub review posted under the owner's login, which `pr.approved` reads)
 
 **Peer review**:
-A review a worker makes of a pull request a teammate opened, tracked by a local ticket labeled `review` whose `pr` attribute names the pull request.
+A review a worker makes of a pull request a teammate opened, tracked by a local ticket labeled `review`, the peer review ticket, whose `pr` attribute names the pull request.
 _Avoid_: review alone, PR review (a session's review of a dispatch worker's own PR)
+
+**Peer review worker**:
+The worker a peer review ticket launches in a tree of the review clone, running the `peer-review` skill.
+_Avoid_: review worker (reads as a worker's PR under review)
+
+**Peer review pass**:
+One review of one head of the PR, from the worker's first look to its closing message. It ends with a Verdict and the `reviewed` attribute set to that head.
+_Avoid_: pass alone (a cycle)
 
 **Verdict**:
 The one of `needs-human-review`, `ai-approved` and `could-not-review` a peer review pass ends with, set as a label on the pull request and an attribute on the ticket.
@@ -131,7 +139,7 @@ _Avoid_: missing, empty, null
 
 **Cycle**:
 One run of every rule over the world and the ledger, after an event. It gives what dispatch wants now, what waits for a slot, and what is held and why. `dispatch rules check` runs one against the world as it is now. `dispatch cycle` prints the latest recorded one.
-_Avoid_: plan, pass
+_Avoid_: plan, pass (a peer review pass is one review of one PR head)
 
 **Once key**:
 The value a rule gives each action, naming what must change before the action runs again, such as a comment time or a PR head. The ledger runs an action once per key.
@@ -396,7 +404,7 @@ A key-value pair on a ticket, beside its labels, that a rule reads as `t.attribu
 _Avoid_: field, property (both name a fact), metadata, tag
 
 **Start PR**:
-A PR a local ticket names, whose head the ticket's own branch starts at. A rule file the user imports may nudge about a Start PR and finish its ticket by it, as `rules/peer-review.ts` does. Go and the shipped rules never do.
+A PR a local ticket names, whose head the ticket's own branch starts at. A rule file the user imports may file a ticket with one, as `rules/peer-review.ts` does, which nudges and finishes the ticket by its `pr` attribute naming the same PR. Dispatch itself only starts the branch at it, and the shipped rules never read it.
 _Avoid_: base PR, stack parent (a ticket a branch is stacked on)
 
 **Job**:
