@@ -225,29 +225,7 @@ exempt({ name: "a-worker-finishes-its-message-first", each: "ticket", actions: H
 
 ## Creating and editing local tickets
 
-A rule that sees work arrive, such as a review request, files a local ticket for it, so a worker starts on it. Search first, so the rule files one ticket and not one per cycle:
-
-```ts
-whenever({
-  name: "review-requested",
-  each: "inbox",
-  if:   (item) => item.reason === "review_requested" && item.repo !== undefined,
-  then: (item, ctx) => {
-    const pr = ctx.http.get("github", item.apiUrl!.replace("https://api.github.com", ""));
-    const body = pr.body as { head: { sha: string }; number: number };
-    const head = body.head.sha;
-    if (ctx.ticket.search({ attributes: { pr: item.apiUrl!, commit: head } }).length > 0) return;
-    ctx.ticket.queueCreate("local", {
-      title: `Review ${item.title} at ${head.slice(0, 7)}`,
-      repo: item.repo!,
-      labels: ["review"],
-      attributes: { pr: item.apiUrl!, commit: head },
-      startPR: body.number,
-      status: "in_progress",
-    }, { once: ["review", item.apiUrl!, head] });
-  },
-});
-```
+A rule that sees work arrive, such as a teammate's pull request in the inbox, files a local ticket for it, so a worker starts on it. It searches first, so it files one ticket and not one per cycle. `file-peer-review` in `rules/peer-review.ts` is the worked example: it searches tickets labeled `review` by their `pr` attribute, finished ones included, and creates one only when none is found. [Peer reviews](peer-review.md) says what the file does.
 
 - `ctx.ticket.search(filter)` works only in `then` and throws in `if`. It returns every local ticket the filter matches, finished ones included, as `{ id, title, status, finished, labels, attributes }`. Every field given must match. `status` is a job (`todo`, `in_progress`, `in_review`, `needs_human`, `close_parent`, `blocker_done`, `finished` or `paused`) and matches the tickets whose status does it. `labels` match ignoring case, `attributes` match exactly, and `open: true` leaves out the tickets in a finished status. It throws `local tickets are off` without a `[plugins.local]` table. A search the database cannot answer makes the rule's read unknown, so the rule is held and tried again.
 - A found ticket is a plain value, not a `ticket` record, so a rule cannot pass it to an action. To change one, run the rule over `each: "ticket"` and edit the record there.
@@ -282,7 +260,7 @@ whenever({
 - `rules test` has no network. A scenario names the service with `s.config({ http: { sentry: { baseUrl: "https://sentry.test/api/0" } } })` and sets its answers with `s.http("sentry", "/issues/?query=is:unresolved", [])`.
 - Each response a `then` waited on is recorded in the cycle line of the history, with the rule and ticket that asked. `dispatch replay` reads those answers instead of calling the service, and keeps them until the same resync, tick or start that cleared them live. It reports a difference when a cycle asks for a service or path the live cycle didn't, or skips one it made, and under `--rules` a get with no recorded answer is a difference too. A path that contains `..;` throws at the call, like any other path that leaves the service. `rules check` calls no service and runs no `token_command`, so a `get` reads as an unknown there and the rule is listed as held. Test HTTP rules with `rules test`.
 
-Add a rule by creating a file and importing it from `dispatch.ts`, which is the list of what runs. `extras.ts`, `commands.ts` and `stacking.ts` are examples that `dispatch.ts` doesn't import.
+Add a rule by creating a file and importing it from `dispatch.ts`, which is the list of what runs. `extras.ts`, `commands.ts`, `stacking.ts` and `peer-review.ts` are examples that `dispatch.ts` doesn't import.
 
 ## Reading the GitHub inbox
 
@@ -328,6 +306,7 @@ The shipped rules stay untouched. `stacking.ts` keeps them off stacked tickets w
 |---|---|
 | `dispatch.ts` | Imports every file that runs. |
 | `workers.ts`, `trees.ts`, `parents.ts`, `escalations.ts`, `nudges.ts`, `notices.ts`, `asks.ts`, `merge.ts` | The 28 rules, grouped by job. [Worker states](worker-states.md) lists when they nudge, notify or escalate a worker in each state, so read it before changing one. |
+| `stacking.ts`, `peer-review.ts` | Behavior you turn on by importing the file from `dispatch.ts`: [stacked tickets](#stacking-tickets) and [peer reviews](peer-review.md). Each has its scenarios beside it. |
 | `shared.ts`, `texts.ts` | Helpers and the nudge texts. The PR nudges start with `/dispatch:pr-respond`, the skill a worker follows on its PR. |
 | `types/dispatch.d.ts`, `types/testing.d.ts` | Generated from dispatch's Go types, and rewritten by `rules check`. They sit in `types/` because `tsc` ignores a `dispatch.d.ts` that has a `dispatch.ts` beside it. |
 | `config.schema.json` | A JSON schema for `config.toml`, generated from the same structs the loader reads. |
