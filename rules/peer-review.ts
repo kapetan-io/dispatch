@@ -7,7 +7,6 @@ import { launchAs, launchFailures, launchFailureLimit, stoppedSinceLastNudge } f
 // review for the PR, launch the peer-review skill in a tree from the review clone, tell the worker
 // about each push and finish the ticket when the PR merges or closes. The worker does the reviewing
 // and every write to GitHub. No rule here writes to GitHub.
-// Reads go through the [http.github] service, once per path per resync.
 
 const GITHUB = "github";
 
@@ -31,8 +30,7 @@ const read = (ctx: Ctx, path: string): HttpResponse =>
 interface PullRequest {
   state: "open" | "closed";
   draft: boolean;
-  merged?: boolean;
-  merged_at?: string | null;
+  merged: boolean;
   head: { sha: string };
   user: { login: string; type: string };
 }
@@ -43,8 +41,8 @@ const keptPR = (t: Ticket, ctx: Ctx) => ctx.http.last(GITHUB, prPath(t.attribute
 
 const isBot = (user: { login: string; type: string }) => user.type === "Bot" || user.login.endsWith("[bot]");
 
-// GitHub sets reason author only on a thread the user created, so skipping it spares two reads per
-// cycle for each of the user's own PRs. The author comparison in then is the real check, because
+// GitHub sets reason author only on a thread the user created, so skipping it spares a read of each
+// of the user's own PRs at every resync. The author comparison in then is the real check, because
 // GitHub replaces a thread's reason with the newest one.
 whenever({
   name: "file-peer-review",
@@ -72,11 +70,16 @@ whenever({
   },
 });
 
+// The statuses a peer review's PR is read and finished in. escalate-launch-failures can move one to
+// Needs Human, and it still finishes there when its PR merges or closes. Launch and the push nudge stay
+// In Review only, so a person decides what follows Needs Human.
+const live = (t: Ticket) => t.status === "in_review" || t.status === "needs_human";
+
 // Registered before the rules that read the PR, so they see it in the same cycle.
 whenever({
   name: "read-peer-review-pr",
   each: "ticket",
-  if:   (t, ctx) => isPeerReview(t) && t.status === "in_review" && !known(() => ctx.http.last(GITHUB, prPath(t.attributes.pr))),
+  if:   (t, ctx) => isPeerReview(t) && live(t) && !known(() => ctx.http.last(GITHUB, prPath(t.attributes.pr))),
   then: (t, ctx) => { ctx.http.get(GITHUB, prPath(t.attributes.pr)); },
 });
 
@@ -108,13 +111,13 @@ whenever({
            { once: ["peer-review-push", keptPR(t, ctx).head.sha] }),
 });
 
-// Done returns the tree through teardown-clean-tree.
+// blocker_done belongs to exactly one status, Done in a new database. Done is finished, so
+// teardown-clean-tree (trees.ts) returns the tree.
 whenever({
   name: "finish-peer-review",
   each: "ticket",
-  if:   (t, ctx) => isPeerReview(t) && t.status === "in_review" && keptPR(t, ctx).state === "closed",
-  then: (t, ctx) => ctx.ticket.queueMove(t, "blocker_done",
-           keptPR(t, ctx).merged || keptPR(t, ctx).merged_at ? "its PR merged" : "its PR closed",
+  if:   (t, ctx) => isPeerReview(t) && live(t) && keptPR(t, ctx).state === "closed",
+  then: (t, ctx) => ctx.ticket.queueMove(t, "blocker_done", keptPR(t, ctx).merged ? "its PR merged" : "its PR closed",
            { once: ["peer-review-finished", t.statusSince] }),
 });
 

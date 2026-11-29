@@ -10,7 +10,8 @@ const item = { reason: "subscribed", repoName: "acme/widgets", subjectType: "Pul
 const open = { state: "open", draft: false, head: { sha: "h1" }, user: { login: "teammate", type: "User" } };
 const review = { status: "in_review", repo: "dispatch-review", labels: ["review"], attributes: { pr: "acme/widgets#7" } };
 
-// The repo dispatch has a review clone, its clone's remote names acme/widgets, and GitHub answers as a teammate's open PR.
+// The repo dispatch has a review clone, and GitHub answers PR 7 as a teammate's open PR and /user as me. A scenario
+// that reads the inbox also gives pool("dispatch", { github: "acme/widgets" }).
 const github = (s: Scenario, pull: object = open) => {
   s.config({ http: { github: { baseUrl: "https://api.github.com" } }, repos: { dispatch: { reviewDir: "/work/dispatch-review" } } });
   s.http("github", PR, pull);
@@ -72,14 +73,14 @@ scenario(rules, "no ticket is filed for a repo with no review_dir", s => {
   s.expect([]);
 });
 
-scenario(rules, "no ticket is filed for a PR that has a peer review ticket, finished or not", s => {
+scenario(rules, "no ticket is filed for a PR that has a finished peer review ticket", s => {
   github(s);
   s.given(pool("dispatch", { github: "acme/widgets" }), inbox("t1", item), inbox("t2", { ...item, reason: "mention" }),
           ticket("LOC-1", { ...review, status: "Done" }));
   s.expect([]);
 });
 
-scenario(rules, "more inbox activity and a restart file no second ticket while the create's ticket is unseen", s => {
+scenario(rules, "more inbox activity and a restart file no second ticket before the created ticket appears", s => {
   github(s);
   s.given(pool("dispatch", { github: "acme/widgets" }), inbox("t1", item));
   s.expect([["file-peer-review", "create", "local"]]);
@@ -115,6 +116,12 @@ scenario(rules, "a merged PR finishes its peer review ticket", s => {
   github(s, { ...open, state: "closed", merged: true });
   s.given(ticket("LOC-1", review), worker("LOC-1", "idle"));
   s.expect([["finish-peer-review", "move", "LOC-1", "blocker_done"]]);
+});
+
+scenario(rules, "a peer review that launch failures sent to Needs Human still finishes when its PR merges", s => {
+  github(s, { ...open, state: "closed", merged: true });
+  s.given(ticket("LOC-1", { ...review, status: "needs_human" }), worker("LOC-1", "none"));
+  s.expect([["finish-peer-review", "move", "LOC-1", "blocker_done"], ["notify-needs-human", "notify", "LOC-1"]]);
 });
 
 scenario(rules, "a PR closed without merging finishes its peer review ticket", s => {
@@ -156,5 +163,51 @@ scenario(rules, "a peer review ticket moved to In Progress gets no build worker"
 scenario(shipped, "without the rule file, a review_dir and a teammate's PR in the inbox file and launch nothing", s => {
   github(s);
   s.given(pool("dispatch", { github: "acme/widgets" }), inbox("t1", item), ticket("LOC-1", review));
+  s.expect([]);
+});
+
+scenario(rules, "a review launch takes no slot from a build launch in the same cycle under max_in_progress 1", s => {
+  github(s);
+  s.config({ maxInProgress: 1 });
+  s.given(ticket("LOC-1", review), ticket("ENG-1", { status: "in_progress", optedIn: true, repo: "dispatch" }));
+  s.expect([["launch-worker", "launch", "ENG-1"], ["launch-peer-review", "launch", "LOC-1"]]);
+});
+
+scenario(rules, "two inbox items about one PR file one ticket", s => {
+  github(s);
+  s.given(pool("dispatch", { github: "acme/widgets" }), inbox("t1", item), inbox("t2", { ...item, reason: "mention" }));
+  s.expect([["file-peer-review", "create", "local"]]);
+});
+
+scenario(rules, "a push to a working review worker waits until it stops, then nudges", s => {
+  github(s, { ...open, head: { sha: "h2" } });
+  s.given(ticket("LOC-1", { ...review, attributes: { pr: "acme/widgets#7", reviewed: "h1" } }), worker("LOC-1", "working"));
+  s.expect([]);
+  s.see(worker("LOC-1", "idle", { lastStop: 1000 }));
+  s.expect([["nudge-peer-review-push", "nudge", "LOC-1"]]);
+});
+
+scenario(rules, "a PR turned back to draft is not nudged about its new head", s => {
+  github(s, { ...open, draft: true, head: { sha: "h2" } });
+  s.given(ticket("LOC-1", { ...review, attributes: { pr: "acme/widgets#7", reviewed: "h1" } }), worker("LOC-1", "idle"));
+  s.expect([]);
+});
+
+scenario(rules, "a failed GitHub read stops no relaunch of a review worker that went away", s => {
+  github(s);
+  s.http("github", PR, {}, { status: 502 });
+  s.given(ticket("LOC-1", review));
+  s.expect([["launch-peer-review", "launch", "LOC-1"]]);
+  s.land("launch", "LOC-1");
+  s.see(worker("LOC-1", "working"));
+  s.expect([]);
+  s.see(worker("LOC-1", "none"));
+  s.expect([["launch-peer-review", "launch", "LOC-1"]]);
+});
+
+scenario(shipped, "without the rule file, a push to a teammate's PR nudges no idle worker on a review ticket", s => {
+  github(s, { ...open, head: { sha: "h2" } });
+  s.given(pool("dispatch", { github: "acme/widgets" }), inbox("t1", item),
+          ticket("LOC-1", { ...review, attributes: { pr: "acme/widgets#7", reviewed: "h1" } }), worker("LOC-1", "idle"));
   s.expect([]);
 });

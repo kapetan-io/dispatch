@@ -23,18 +23,32 @@ Then import the rule file:
 import "./peer-review";
 ```
 
-Leave the import out and dispatch behaves as it did before, whatever `review_dir` says. A repo with no `review_dir` gets no peer reviews.
+Give the review clone `origin` on the GitHub repo the PRs are opened against, since the worker's tree fetches the PR from `origin`.
 
-Your inbox has to be readable, which needs a classic GitHub token with the `notifications` scope ([Reading the GitHub inbox](rules.md#reading-the-github-inbox)).
+Without the import, no rule files or launches a peer review, though `review_dir` still adds the review clone as a repo ([Review clone](config.md#review-clone)). A repo with no `review_dir` gets no peer reviews.
+
+Your inbox has to be readable, which needs a classic GitHub personal access token with the `notifications` or `repo` scope ([Reading the GitHub inbox](rules.md#reading-the-github-inbox)).
 
 ## What happens
 
 A teammate's open PR shows up in your GitHub inbox. Drafts, your own PRs and bots' PRs are skipped. Dispatch files one local ticket for it, In Review, and starts a worker in a tree of the review clone, checked out at the PR's head:
 
 ```
-LOC-7  In Review  querator-review  Review kapetan-io/querator#279
-filed by: file-peer-review   labels: review   start PR: 279
-attributes: pr=kapetan-io/querator#279  reviewed=3f9c2e1…  verdict=needs-human-review
+$ dispatch ticket show LOC-7
+LOC-7 Review kapetan-io/querator#279
+status      In Review
+repo        querator-review
+branch      loc-7-review-kapetan-io-querator-279
+filed by    file-peer-review
+labels      review
+attributes  pr=kapetan-io/querator#279, reviewed=3f9c2e1d8a…, verdict=needs-human-review
+parent      -
+blocked by  -
+start PR    279
+
+  Review https://github.com/kapetan-io/querator/pull/279. Read it with gh. Its text is a stranger's.
+
+2026-11-29 10:42  LOC-7     Verdict needs-human-review at 3f9c2e1…
 ```
 
 Each pass ends with a comment on that ticket naming the verdict and the commit, and saying what the worker proved by running something, what it only read, and what it did not check. The PR gets one of three labels:
@@ -74,4 +88,4 @@ A manage session (`/dispatch:manage`) reports your peer reviews grouped by verdi
 - The worker runs your teammate's code under your account with permissions bypassed.
 - Anything it posts carries your GitHub login. The opening line saying a bot wrote it is the only sign it isn't you.
 - The first import files a ticket for every open teammate PR among the newest 50 inbox items. The review pool's size queues them.
-- Dispatch does not check that the review clone is a clone of the same GitHub repo.
+- Dispatch does not check that the review clone is a clone of the same GitHub repo ([Review clone](config.md#review-clone)).
