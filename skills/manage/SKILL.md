@@ -63,6 +63,25 @@ Decide product, contract and security questions the same way. The comment says w
 
 Review a ready PR as `dispatch:dispatch` says, without asking first, then `dispatch tick`. Read PR state through GitHub's REST API (`gh api repos/owner/name/...`) and leave GraphQL to dispatch. Its budget is shared by dispatch, every worker and every review sub-agent, and when it ran out dispatch held every ticket with a PR. Put the same limit in each sub-agent's prompt.
 
+## Peer reviews
+
+A peer review is a local ticket labeled `review` whose worker reviews a teammate's PR (`docs/peer-review.md`). Its worker settles with the user, in its own window, what gets posted, so never tell it to post and never review its PR yourself. Report the open ones grouped by verdict, reading each ticket's `verdict` attribute, which wins over the PR's label:
+
+```
+dispatch ticket list --label review --attr verdict=needs-human-review    # then ai-approved, could-not-review
+dispatch ticket show LOC-7                                                # its latest "Verdict" comment
+```
+
+A `needs-human-review` or `could-not-review` ticket is a Status entry. An `ai-approved` one is a line.
+
+When the user names a PR to review, search first, finished tickets included, and create only when nothing prints. `pr` is `owner/name#N` as GitHub spells the repo, and `--repo` is the repo's label followed by `-review`:
+
+```
+dispatch ticket list --label review --attr 'pr=kapetan-io/querator#281' --all
+dispatch ticket create local --repo querator-review --title 'Review kapetan-io/querator#281' \
+  --label review --attr 'pr=kapetan-io/querator#281' --start-pr 281 --status 'In Review'
+```
+
 ## Starting work
 
 Count how many more workers can start now: `max_in_progress` (`~/.config/dispatch/config.toml`) minus the In Progress tickets that have a worker, capped, for each repo, by the trees it can still lease: `max_trees` in the repo's `treehouse.toml` minus the trees `treehouse status --json` lists whose status is not `available`, since treehouse creates trees up to `max_trees` only when a lease asks for one. A launch past either limit is refused and waits for the next resync. Move the tickets you start to In Progress, run `dispatch tick` and `dispatch watch` on them, and report which launched, which were refused and which failed from the tick's output.
