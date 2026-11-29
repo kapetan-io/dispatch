@@ -74,7 +74,7 @@ dispatch ticket show LOC-7                                                # its 
 
 A `needs-human-review` or `could-not-review` one needs the user, and so does one in Needs Human whatever its verdict, since dispatch launches no worker there. An `ai-approved` one does not. An open one in none of those lists has no verdict yet, since its first pass hasn't ended (`dispatch ticket list --label review`).
 
-When the user names a PR to review, search first, finished tickets included, and create only when nothing prints. `pr` is `owner/name#N` as GitHub spells the repo, and `--repo` is the repo's label followed by `-review`:
+When the user asks for a peer review of a teammate's PR, file one only if `dispatch.ts` in the rules directory (`[dispatch].rules` in the config) imports `./peer-review`, since otherwise no worker ever launches for it. Search first, finished tickets included, and create only when nothing prints. `pr` is `owner/name#N` in lowercase, and `--repo` is the repo's label followed by `-review`:
 
 ```
 dispatch ticket list --label review --attr 'pr=kapetan-io/querator#281' --all

@@ -10,7 +10,8 @@ import { launchAs, launchFailures, launchFailureLimit, stoppedSinceLastNudge } f
 
 const GITHUB = "github";
 
-// A peer review is a local ticket labeled review whose pr attribute names the PR as owner/name#N.
+// A peer review is a local ticket labeled review whose pr attribute names the PR as owner/name#N, in
+// lowercase: GitHub matches repo names ignoring case and a ticket search matches attributes exactly.
 const isPeerReview = (t: Ticket) => t.system === "local" && t.hasLabel("review") && t.attributes.pr !== undefined;
 
 // The review clone of a repo label, undefined when the repo sets no review_dir.
@@ -51,7 +52,7 @@ whenever({
            && /\/pulls\/\d+$/.test(item.apiUrl) && item.repo !== undefined && reviewClone(item.repo, ctx) !== undefined,
   then: (item, ctx) => {
     const number = Number(item.apiUrl!.match(/\/pulls\/(\d+)$/)![1]);
-    const pr = `${item.repoName}#${number}`;
+    const pr = `${item.repoName.toLowerCase()}#${number}`;
     // Finished tickets count, so a PR gets one review for its life, across restarts and rotations.
     if (ctx.ticket.search({ labels: ["review"], attributes: { pr } }).length > 0) return;
     const body = read(ctx, prPath(pr)).body as PullRequest;

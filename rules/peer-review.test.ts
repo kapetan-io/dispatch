@@ -187,6 +187,26 @@ scenario(rules, "a push to a working review worker waits until it stops, then nu
   s.expect([["nudge-peer-review-push", "nudge", "LOC-1"]]);
 });
 
+scenario(rules, "no ticket is filed for a PR whose peer review ticket spells the repo in another case", s => {
+  github(s);
+  s.http("github", "/repos/Acme/Widgets/pulls/7", open);
+  s.given(pool("dispatch", { github: "Acme/Widgets" }), inbox("t1", { ...item, repoName: "Acme/Widgets" }),
+          ticket("LOC-1", review), worker("LOC-1", "idle"));
+  s.expect([]);
+});
+
+scenario(rules, "a second push waits for the worker to stop after the first push's nudge", s => {
+  github(s, { ...open, head: { sha: "h2" } });
+  s.given(ticket("LOC-1", { ...review, attributes: { pr: "acme/widgets#7", reviewed: "h1" } }), worker("LOC-1", "idle"));
+  s.land("nudge", "LOC-1");
+  github(s, { ...open, head: { sha: "h3" } });
+  s.resync();
+  s.expect([]);
+  s.see(worker("LOC-1", "working"));
+  s.see(worker("LOC-1", "idle"));
+  s.expect([["nudge-peer-review-push", "nudge", "LOC-1"]]);
+});
+
 scenario(rules, "a PR turned back to draft is not nudged about its new head", s => {
   github(s, { ...open, draft: true, head: { sha: "h2" } });
   s.given(ticket("LOC-1", { ...review, attributes: { pr: "acme/widgets#7", reviewed: "h1" } }), worker("LOC-1", "idle"));
