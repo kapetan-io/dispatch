@@ -15,10 +15,7 @@ Pass `--repo owner/name` to every `gh pr` and `gh label` command, since a clone 
 
 ## A peer review pass
 
-Check two things without forming a hypothesis first, because a reviewer who starts from a guess finds what the guess predicts.
-
-1. **Does it do what it claims?** Run the tests the PR adds, then switch its fix off and run them again. A test that still passes proves nothing.
-2. **Does it break something?** Read the change for what it can break. Prove the worst finding with a failing test where one can be written.
+Review the PR as you find it by loading `review` with the Skill tool, passing the PR's number (`code-review` when the session has no `review`). What else to run to check the PR's claim or prove a finding is yours to decide.
 
 Say which findings you proved by running something and which you only read, and what you did not check. The user trusts the first kind and weighs the second.
 
