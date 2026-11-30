@@ -67,6 +67,7 @@ The worker's closing message after each peer review pass is for you. It looks li
 
 ```
 Verdict: needs-human-review at 3f9c2e1.
+https://github.com/kapetan-io/querator/pull/279
 
 Draft comment for the author (written against 3f9c2e1):
 

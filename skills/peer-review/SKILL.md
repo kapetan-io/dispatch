@@ -18,9 +18,9 @@ Pass `--repo owner/name` to every `gh pr` and `gh label` command, since a clone 
 Check two things without forming a hypothesis first, because a reviewer who starts from a guess finds what the guess predicts.
 
 1. **Does it do what it claims?** Run the tests the PR adds, then switch its fix off and run them again. A test that still passes proves nothing.
-2. **Does it break something?** Run the repo's suite and read the change for what it can break. Prove the worst finding with a failing test where one can be written.
+2. **Does it break something?** Read the change for what it can break. Prove the worst finding with a failing test where one can be written.
 
-Say which findings you proved by running something and which you only read. The user trusts the first kind and weighs the second.
+Say which findings you proved by running something and which you only read, and what you did not check. The user trusts the first kind and weighs the second.
 
 Pick the verdict:
 
@@ -36,7 +36,7 @@ The commit you reviewed is `git rev-parse HEAD`. In this order, so `reviewed` is
 2. Set the PR's label in one call that removes the other two: `gh pr edit N --repo owner/name --add-label <verdict> --remove-label <other> --remove-label <other>`. Create any of the three that the repo lacks first, with `gh label create`.
 3. `"${DISPATCH_BIN:-dispatch}" ticket edit <ticket> --attr reviewed=<full sha> --attr verdict=<label>`. Dispatch nudges you about any PR head that differs from `reviewed`.
 4. When you have something for the author, run `"${DISPATCH_BIN:-dispatch}" ask`. An ask holds dispatch's push nudges until your session takes a message, so skip it when you have nothing to ask.
-5. End with a closing message, which must be the last thing in your window because the user reads it after stepping away. Give the verdict and any draft comment you propose to post. Write the draft in plain language a person outside the project can read, and name the commit it was written against.
+5. End with a closing message, which must be the last thing in your window because the user reads it after stepping away. Give the verdict, the PR's full URL and any draft comment you propose to post. Write the draft in plain language a person outside the project can read, and name the commit it was written against. Put in it only what the author doesn't already know, so never that the PR's own tests or CI pass.
 
 ## Posting
 
