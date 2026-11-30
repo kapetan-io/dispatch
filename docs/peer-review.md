@@ -63,24 +63,7 @@ Peer review workers don't count against `max_in_progress`. The number of trees i
 
 ## Talking to the worker
 
-The worker's closing message after each peer review pass is for you. It looks like this:
-
-```
-Verdict: needs-human-review at 3f9c2e1.
-https://github.com/kapetan-io/querator/pull/279
-
-Draft comment for the author (written against 3f9c2e1):
-
-  This review was written by an automated review bot.
-
-  The retry loop in fetchConfig gives up after 3 tries, so a pod that starts
-  while the config service restarts crashes instead of waiting. The new test
-  doesn't cover this.
-
-Post it, edit it, or skip it?
-```
-
-Say yes, change the wording, or say no, in the worker's window. It posts only after you say yes, and only as a plain comment review: it never approves, requests changes or pushes to your teammate's branch. You can also ask it anything about the PR there.
+The worker's closing message after each peer review pass is for you, in its window. It posts to the PR only after you say yes there, and only as a plain comment review: it never approves, requests changes or pushes to your teammate's branch. You can also ask it anything about the PR there.
 
 A manage session (`/dispatch:manage`) reports your peer reviews grouped by verdict, and files one for a PR you name.
 
