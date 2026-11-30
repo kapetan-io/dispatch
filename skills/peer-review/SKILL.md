@@ -15,7 +15,7 @@ Pass `--repo owner/name` to every `gh pr` and `gh label` command, since a clone 
 
 ## A peer review pass
 
-Review the PR as you find it by loading `review` with the Skill tool, passing the PR's number (`code-review` when the session has no `review`). What else to run to check the PR's claim or prove a finding is yours to decide.
+Review the PR as you find it by loading `code-review` with the Skill tool, passing the PR's number. What else to run to check the PR's claim or prove a finding is yours to decide.
 
 Say which findings you proved by running something and which you only read, and what you did not check. The user trusts the first kind and weighs the second.
 
