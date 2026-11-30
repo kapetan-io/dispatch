@@ -29,11 +29,11 @@ Draft a comment for the author only when you found something that blocks the PR,
 
 The commit you reviewed is `git rev-parse HEAD`. In this order, so `reviewed` is written only after the findings and the label, and a peer review pass cut short is redone:
 
-1. `"${DISPATCH_BIN:-dispatch}" ticket comment <ticket> "<text>"`, starting `Verdict <label> at <full sha>`, then what was proved by running, what was only read, and what was not checked. The user trusts the first kind and weighs the second.
+1. `"${DISPATCH_BIN:-dispatch}" ticket comment <ticket> "<text>"`, starting `Verdict <label> at <full sha>`, then what was proved by running, what was only read, and what was not checked.
 2. Set the PR's label in one call that removes the other two: `gh pr edit N --repo owner/name --add-label <verdict> --remove-label <other> --remove-label <other>`. Create any of the three that the repo lacks first, with `gh label create`.
 3. `"${DISPATCH_BIN:-dispatch}" ticket edit <ticket> --attr reviewed=<full sha> --attr verdict=<label>`. Dispatch nudges you about any PR head that differs from `reviewed`.
 4. When you have a draft for the author, run `"${DISPATCH_BIN:-dispatch}" ask`. An ask holds dispatch's push nudges until your session takes a message, so skip it when you have no draft and no question.
-5. End with a closing message, which must be the last thing in your window because the user reads it after stepping away. Give the verdict, the PR's full URL, and the draft or, with none, your recommendations, proposing no post. Write a draft in plain language a person outside the project can read, and name the commit it was written against. Put in it only what the author doesn't already know, so never that the PR's own tests or CI pass.
+5. End with a closing message, which must be the last thing in your window because the user reads it after stepping away. Give the verdict, the PR's full URL, and the draft or, with none, your recommendations, proposing no post. Write a draft in plain language a person outside the project can read, and name the commit it was written against. Put in it only what the author doesn't already know.
 
 ## Posting
 
