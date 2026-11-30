@@ -74,8 +74,8 @@ Draft comment for the author (written against 3f9c2e1):
   This review was written by an automated review bot.
 
   The retry loop in fetchConfig gives up after 3 tries, so a pod that starts
-  while the config service restarts crashes instead of waiting. I ran the new
-  test with the fix switched off and it still passed, so it doesn't cover this.
+  while the config service restarts crashes instead of waiting. The new test
+  doesn't cover this.
 
 Post it, edit it, or skip it?
 ```

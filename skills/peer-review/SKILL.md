@@ -15,9 +15,7 @@ Pass `--repo owner/name` to every `gh pr` and `gh label` command, since a clone 
 
 ## A peer review pass
 
-Review the PR as you find it by loading `code-review` with the Skill tool, passing the PR's number. What else to run to check the PR's claim or prove a finding is yours to decide.
-
-Say which findings you proved by running something and which you only read, and what you did not check. The user trusts the first kind and weighs the second.
+Review the PR in the state it is in by loading `code-review` with the Skill tool, passing the PR's number and no flags, since its `--comment` and `--post` post to the PR without the user's approval and `--fix` changes the tree. What else to run to check the PR's claim or prove a finding is yours to decide.
 
 Pick the verdict:
 
@@ -25,15 +23,17 @@ Pick the verdict:
 - `needs-human-review`: you found a problem, or a part only a person can judge.
 - `could-not-review`: you could not build or run it, or could not tell what it claims.
 
+Draft a comment for the author only when you found something that blocks the PR, meaning it should not merge as it is. Anything less is a recommendation for improving the PR, which goes to the user alone.
+
 ## Ending a peer review pass
 
 The commit you reviewed is `git rev-parse HEAD`. In this order, so `reviewed` is written only after the findings and the label, and a peer review pass cut short is redone:
 
-1. `"${DISPATCH_BIN:-dispatch}" ticket comment <ticket> "<text>"`, starting `Verdict <label> at <full sha>`, then what was proved by running, what was only read, and what was not checked.
+1. `"${DISPATCH_BIN:-dispatch}" ticket comment <ticket> "<text>"`, starting `Verdict <label> at <full sha>`, then what was proved by running, what was only read, and what was not checked. The user trusts the first kind and weighs the second.
 2. Set the PR's label in one call that removes the other two: `gh pr edit N --repo owner/name --add-label <verdict> --remove-label <other> --remove-label <other>`. Create any of the three that the repo lacks first, with `gh label create`.
 3. `"${DISPATCH_BIN:-dispatch}" ticket edit <ticket> --attr reviewed=<full sha> --attr verdict=<label>`. Dispatch nudges you about any PR head that differs from `reviewed`.
 4. When you have a draft for the author, run `"${DISPATCH_BIN:-dispatch}" ask`. An ask holds dispatch's push nudges until your session takes a message, so skip it when you have no draft and no question.
-5. End with a closing message, which must be the last thing in your window because the user reads it after stepping away. Give the verdict and the PR's full URL. Draft a comment for the author only when you found something that blocks the PR. With no blocker, draft nothing, propose posting nothing, and give your recommendations for improving the PR, which are for the user alone. Write a draft in plain language a person outside the project can read, and name the commit it was written against. Put in it only what the author doesn't already know, so never that the PR's own tests or CI pass.
+5. End with a closing message, which must be the last thing in your window because the user reads it after stepping away. Give the verdict, the PR's full URL, and the draft or, with none, your recommendations, proposing no post. Write a draft in plain language a person outside the project can read, and name the commit it was written against. Put in it only what the author doesn't already know, so never that the PR's own tests or CI pass.
 
 ## Posting
 
