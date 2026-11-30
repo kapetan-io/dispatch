@@ -61,10 +61,6 @@ When your teammate pushes, dispatch tells the worker, and it reviews the new hea
 
 Peer review workers don't count against `max_in_progress`. The number of trees in the review clone's pool (`max_trees`) is the limit, and a peer review ticket that finds the pool full waits for a tree to come back.
 
-## Talking to the worker
-
-The worker's closing message after each peer review pass is for you, in its window. It posts to the PR only after you say yes there, and only as a plain comment review: it never approves, requests changes or pushes to your teammate's branch. You can also ask it anything about the PR there.
-
 A manage session (`/dispatch:manage`) reports your peer reviews grouped by verdict, and files one for a PR you name.
 
 ## Before you turn it on
