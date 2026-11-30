@@ -1,6 +1,6 @@
 # Peer reviews
 
-When a teammate opens a pull request on one of your repos, dispatch can start a worker that reviews it for you. The worker checks whether the PR does what it says and whether it breaks anything, puts a verdict label on the PR, and writes its findings on a local ticket. It says nothing to your teammate beyond that label until you have read its draft comment and said yes.
+When a teammate opens a pull request on one of your repos, dispatch can start a worker that reviews it for you. The worker checks whether the PR does what it says and whether it breaks anything, puts a verdict label on the PR, and writes its findings on a local ticket. It says nothing to your teammate beyond that label until you have read its draft comment and said yes. It drafts one only when it found something that blocks the PR.
 
 ## Turning it on
 
@@ -79,6 +79,8 @@ Draft comment for the author (written against 3f9c2e1):
 
 Post it, edit it, or skip it?
 ```
+
+When the worker found no blocker, it drafts no comment and proposes posting nothing. Its closing message gives you its recommendations for improving the PR instead, and they stay in the worker's window.
 
 Say yes, change the wording, or say no, in the worker's window. It posts only after you say yes, and only as a plain comment review: it never approves, requests changes or pushes to your teammate's branch. If the PR moved since the draft was written, it posts nothing, tells you, and reviews the new commit. You can also ask it anything about the PR there.
 
