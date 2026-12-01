@@ -1,6 +1,6 @@
 # Peer reviews
 
-When a teammate opens a pull request on one of your repos, dispatch can start a worker that reviews it for you. The worker puts a verdict label on the PR and writes its findings on a local ticket. It says nothing to your teammate beyond that label until you have read a draft comment and said yes.
+When a teammate opens a pull request on one of your repos, dispatch can start a worker that reviews it for you. What the review does is in `skills/peer-review/SKILL.md`.
 
 ## Turning it on
 

@@ -65,7 +65,7 @@ Review a ready PR as `dispatch:dispatch` says, without asking first, then `dispa
 
 ## Peer reviews
 
-A peer review ticket is a local ticket labeled `review` whose worker reviews a teammate's PR (`docs/peer-review.md`). Its worker settles with the user, in its own window, what gets posted, so never tell it to post and never review its PR yourself. Report the open ones grouped by verdict, reading each ticket's `verdict` attribute, which wins over the PR's label:
+A peer review ticket is a local ticket labeled `review` whose worker reviews a teammate's PR (the `peer-review` skill). Its worker settles with the user, in its own window, what gets posted, so never tell it to post and never review its PR yourself. Report the open ones grouped by verdict, reading each ticket's `verdict` attribute, which wins over the PR's label:
 
 ```
 dispatch ticket list --label review --attr verdict=needs-human-review    # then ai-approved, could-not-review
