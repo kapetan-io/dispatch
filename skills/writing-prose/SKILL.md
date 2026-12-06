@@ -116,6 +116,11 @@ each one it finds; the writer removes it. The common ones:
   mechanism; write the mechanism.
 - A figure of speech doing a verb's job: buys, lands, drifts, surfaces, burns, hides.
   Developers do not say these about code; use the verb for what happens.
+- History of how the text was written, such as a section reacting to an earlier
+  mistake. The reader never saw the mistake.
+- A correction of an assumption the reader doesn't hold, or a hedge about what the
+  design leaves out. State what the design does.
+- A mechanism the design hasn't defined, described as if it had. Leave it out.
 
 ## Working from source material
 
