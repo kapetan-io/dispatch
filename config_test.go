@@ -2,10 +2,8 @@ package dispatch_test
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -13,13 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/kapetan-io/dispatch"
-	"github.com/kapetan-io/dispatch/internal/config"
-	"github.com/kapetan-io/dispatch/internal/environment"
 	"github.com/kapetan-io/dispatch/internal/linear"
 )
 
@@ -770,8 +765,6 @@ func TestApiKeyCommandThatBlocksTimesOutAndTheNextStartRetries(t *testing.T) {
 	assert.Equal(t, 2, runCount(t, counter))
 }
 
-const referenceMarker = "# every setting at its default"
-
 var tomlBlock = regexp.MustCompile("(?s)```toml\n(.*?)```")
 
 // docExamples returns every toml block in the docs, keyed by file and index.
@@ -812,126 +805,6 @@ func TestDocConfigExamplesLoad(t *testing.T) {
 			require.NoError(t, res.Err)
 		})
 	}
-}
-
-// No command prints the effective config, so this compares the documented defaults to config.Load
-// and the struct's keys directly. It guards the docs against drift from the code.
-func TestDocConfigReferenceListsEveryKeyAtItsDefault(t *testing.T) {
-	t.Parallel()
-	var reference string
-	for _, body := range docExamples(t) {
-		if strings.HasPrefix(body, referenceMarker) {
-			reference = body
-		}
-	}
-	require.NotEmpty(t, reference)
-
-	got, err := loadExample(t, reference)
-	require.NoError(t, err)
-	want, err := loadExample(t, "")
-	require.NoError(t, err)
-	// Repos have no default, so the reference shows one repo at its defaults.
-	assert.Equal(t, config.Repo{
-		Path:                 environment.Process().ExpandHome("~/Development/dispatch"),
-		OpenPRAs:             "open",
-		IgnoreCommentAuthors: []string{},
-		ApprovalChecks:       []string{},
-	}, got.Repos["dispatch"])
-	got.Repos, want.Repos = nil, nil
-	// Writing [plugins.local] is what turns local tickets on, so On differs from the no-file default.
-	got.Plugins.Local.On = false
-	assert.Equal(t, want, got)
-
-	var decoded config.Config
-	meta, err := toml.Decode(reference, &decoded)
-	require.NoError(t, err)
-	documented := map[string]bool{}
-	for _, key := range meta.Keys() {
-		documented[key.String()] = true
-	}
-	body, err := os.ReadFile("docs/config.md")
-	require.NoError(t, err)
-	for _, key := range settingKeys(reflect.TypeOf(config.Config{}), "") {
-		// Rex excludes herdr, so its table cannot sit in the reference block and has its own section.
-		if name, ok := strings.CutPrefix(key, "plugins.rex."); ok {
-			assert.Contains(t, string(body), "| `"+name+"` |")
-			continue
-		}
-		assert.Contains(t, documented, key)
-	}
-	for _, key := range settingKeys(reflect.TypeOf(config.Repo{}), "repos.dispatch.") {
-		assert.Contains(t, documented, key)
-		assert.Contains(t, string(body), "| `"+strings.TrimPrefix(key, "repos.dispatch.")+"` |")
-	}
-}
-
-// settingKeys lists the dotted toml name of every leaf setting in typ.
-func settingKeys(typ reflect.Type, prefix string) []string {
-	var keys []string
-	for i := range typ.NumField() {
-		field := typ.Field(i)
-		tag, _, _ := strings.Cut(field.Tag.Get("toml"), ",")
-		if tag == "-" {
-			continue
-		}
-		name := prefix + tag
-		if field.Type.Kind() == reflect.Struct {
-			keys = append(keys, settingKeys(field.Type, name+".")...)
-			continue
-		}
-		if field.Type.Kind() != reflect.Map {
-			keys = append(keys, name)
-		}
-	}
-	return keys
-}
-
-// The glossary is prose no command prints, so this guards the terms the code uses against being
-// dropped from it.
-func TestContextDefinesTheRepoSettingsTerms(t *testing.T) {
-	t.Parallel()
-	body, err := os.ReadFile("docs/CONTEXT.md")
-	require.NoError(t, err)
-
-	for _, term := range []string{"Repo settings", "Listed author", "Optional check", "PR phase", "Review question"} {
-		assert.Contains(t, string(body), "**"+term+"**:")
-	}
-}
-
-// The glossary is prose no command prints, so this guards the terms the rules use against being
-// dropped from it.
-func TestContextDefinesTheRuleTerms(t *testing.T) {
-	t.Parallel()
-	body, err := os.ReadFile("docs/CONTEXT.md")
-	require.NoError(t, err)
-
-	for _, term := range []string{"World", "Fact", "Unknown", "Cycle", "Once key"} {
-		assert.Contains(t, string(body), "**"+term+"**:")
-	}
-}
-
-// The plugin manifest and the marketplace file name the same plugin, and no command compares them.
-func TestPluginManifestMatchesTheMarketplace(t *testing.T) {
-	t.Parallel()
-	var manifest, catalog struct {
-		Name    string `json:"name"`
-		Plugins []struct {
-			Name   string `json:"name"`
-			Source string `json:"source"`
-		} `json:"plugins"`
-	}
-	for file, into := range map[string]any{
-		".claude-plugin/plugin.json":      &manifest,
-		".claude-plugin/marketplace.json": &catalog,
-	} {
-		body, err := os.ReadFile(file)
-		require.NoError(t, err)
-		require.NoError(t, json.Unmarshal(body, into))
-	}
-
-	require.Len(t, catalog.Plugins, 1)
-	assert.Equal(t, manifest.Name, catalog.Plugins[0].Name)
-	assert.Equal(t, "./", catalog.Plugins[0].Source)
 }
 
 func TestApiKeyCommandRunsInTheWorkingDirectoryWithTheEnvironmentItWasGiven(t *testing.T) {

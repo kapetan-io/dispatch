@@ -56,8 +56,13 @@ changes-existing-tests: ## Add or remove a PR's changes-existing-tests label to 
 	GOBIN="$(CURDIR)/dist" go install github.com/kapetan-io/tiger/cmd/tiger@$(TIGER_REF)
 	go run ./cmd/existingtestlabel -root "$(CHANGES_EXISTING_TESTS_ROOT)" -base "$(CHANGES_EXISTING_TESTS_BASE)" -repo "$(CHANGES_EXISTING_TESTS_REPO)" -pr "$(CHANGES_EXISTING_TESTS_PR)" -tiger "$(CURDIR)/dist/tiger"
 
+.PHONY: repo-check
+repo-check: ## Fail on committed files that disagree with the Go code, and on Go tests that read repo files (go run ./cmd/repocheck -update generated rewrites the generated ones)
+	go run ./cmd/repocheck
+
 .PHONY: ci
-ci: ## Run what CI runs: vet, the whole suite, shellcheck
+ci: ## Run what CI runs: vet, repo-check, the whole suite, shellcheck
 	go vet ./...
+	go run ./cmd/repocheck
 	go test -tags tests_slow ./...
 	shellcheck -S warning scripts/shims/claude

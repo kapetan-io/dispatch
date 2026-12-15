@@ -17,7 +17,9 @@ Tests also have a speed budget, 1 second per test and 5 minutes per suite. Load 
 
 ## Core rule
 
-Every test interacts with the system the way its end users would. Never call internal or private functions from a test. If you can't observe a behavior through the surface, fix the design, not the test strategy. Models reach for internals by default, because the function is right there.
+Every test interacts with the system the way its end users would. Never call internal or private functions from a test. Models reach for internals by default, because the function is right there. If you can't observe a behavior through the surface, fix the design, not the test strategy.
+
+A test checks behavior. It never polices how code is written or what a file says, such as asserting on the text of a source file, a skill, a workflow or the hooks file, which fails only when someone edits the file on purpose. A rule about code or text belongs in a check that runs in CI once the rule has been broken (see `dispatch:principle-encode-lessons-in-structure`). A test may read a file that is shipped product it runs, such as the shipped rules, or run an example from a doc through the command the doc describes.
 
 ## Enter at the highest surface
 

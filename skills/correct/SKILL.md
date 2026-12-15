@@ -18,7 +18,7 @@ First, read recent commits, reverts, review comments, instruction files, and com
 
 1. **Eliminate it with architecture.** Give each piece of state one owner and each task one supported way. Hide internals so the wrong import fails. Replace hand-synced lists with one source of truth. Delete old ways and dead code an agent would copy.
 2. **Enforce it with types so the bad state can't be written.** If bad code still compiles, add a lint or CI check whose error names the file, type, or function to use instead. If the pattern is already common, fail only when a change adds more.
-3. **Test the behavior.** Only for behavior, never to police how code is written (see `dispatch:principle-encode-lessons-in-structure`). Fix or delete any test that still passes when the behavior it checks breaks, or that fails when only the internals change.
+3. **Test the behavior.** Only for behavior, never to police how code is written (see `dispatch:surface-testing`). Fix or delete any test that still passes when the behavior it checks breaks, or that fails when only the internals change.
 4. **Write docs or agent rules last, only for judgment calls.** Nothing fails when an agent skips them.
 
 ## Fix and prove
@@ -27,7 +27,7 @@ Then fix the groups that recur most now, one commit each. Prove each new check f
 
 ## Keep the rule table
 
-Last, keep a table in the instruction file that pairs each rule with what enforces it. When the user corrects you, fix the mistake and add the rule, enforced by a check from the start when a script can decide it without judgment (see `dispatch:principle-encode-lessons-in-structure`). If the rule was already there and nothing enforces it, that's a repeat, so fix it at the highest level in the same change. Drop a rule once its mistake can't happen.
+Last, keep a table in the instruction file that pairs each rule with what enforces it. When the user corrects you, fix the mistake and add the rule. If the rule was already there and nothing enforces it, that's a repeat, so fix it at the highest level in the same change, with a check when a script can decide it without judgment (see `dispatch:principle-encode-lessons-in-structure`). Drop a rule once its mistake can't happen.
 
 **Reply:** each group with its evidence, the level you picked, and why a higher level didn't work.
 

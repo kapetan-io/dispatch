@@ -2,7 +2,6 @@ package dispatch_test
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"testing"
@@ -685,15 +684,6 @@ func TestTickNudgesAnIdleWorkerAfterAnotherSessionStopsBusyInItsTree(t *testing.
 	d.Tick()
 
 	assert.Len(t, d.Workers.Received("ENG-1"), 2)
-}
-
-func TestStopHookRunsRecordStop(t *testing.T) {
-	t.Parallel()
-	body, err := os.ReadFile("hooks/hooks.json")
-	require.NoError(t, err)
-
-	assert.Contains(t, string(body), `"Stop"`)
-	assert.Contains(t, string(body), "exec dispatch record-stop")
 }
 
 func TestALateStopReportDoesNotReplaceTheStopRecordOfANewerOne(t *testing.T) {

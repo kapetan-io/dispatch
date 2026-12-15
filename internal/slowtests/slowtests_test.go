@@ -5,7 +5,6 @@ package slowtests_test
 import (
 	"bytes"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -181,34 +180,5 @@ func TestTaggedNap(t *testing.T) { time.Sleep(150 * time.Millisecond) }
 			require.Equal(t, 0, code)
 			assert.Equal(t, test.want, strings.Contains(stdout.String(), "example.test/tagged.TestTaggedNap"))
 		})
-	}
-}
-
-func TestSlowTestsTargetMeasuresTaggedTests(t *testing.T) {
-	out, err := exec.CommandContext(t.Context(), "make", "-n", "-C", filepath.Join("..", ".."), "test-report").Output()
-	require.NoError(t, err)
-	assert.Contains(t, string(out), "-tags tests_slow")
-}
-
-func TestSlowTestsRunOnlyFromItsOwnWorkflow(t *testing.T) {
-	workflows := filepath.Join("..", "..", ".github", "workflows")
-
-	slow, err := os.ReadFile(filepath.Join(workflows, "slow-tests.yml"))
-	require.NoError(t, err)
-	assert.Contains(t, string(slow), "make test-report")
-	assert.Contains(t, string(slow), "schedule:")
-	assert.Contains(t, string(slow), "workflow_dispatch:")
-	assert.NotContains(t, string(slow), "pull_request")
-	assert.NotContains(t, string(slow), "push:")
-
-	files, err := filepath.Glob(filepath.Join(workflows, "*.yml"))
-	require.NoError(t, err)
-	for _, file := range files {
-		if filepath.Base(file) == "slow-tests.yml" {
-			continue
-		}
-		body, err := os.ReadFile(file)
-		require.NoError(t, err)
-		assert.NotContains(t, string(body), "slowtests")
 	}
 }

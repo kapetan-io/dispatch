@@ -451,13 +451,3 @@ func TestRexRefusesArgumentsItDoesNotKnow(t *testing.T) {
 		})
 	}
 }
-
-func TestPaneRecordHooksRunOnSessionStartAndSessionEndAndNeverFailTheSession(t *testing.T) {
-	t.Parallel()
-	body, err := os.ReadFile("hooks/hooks.json")
-	require.NoError(t, err)
-
-	assert.Contains(t, string(body), `"SessionEnd"`)
-	assert.Contains(t, string(body), "dispatch record-start 2>/dev/null; exit 0")
-	assert.Contains(t, string(body), "dispatch record-end 2>/dev/null; exit 0")
-}

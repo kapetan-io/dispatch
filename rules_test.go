@@ -603,35 +603,7 @@ func TestRulesCheckStillReadsLinearThroughItsPortOnly(t *testing.T) {
 	assert.Empty(t, d.Linear.Comments())
 }
 
-// generated is every file the repo commits that dispatch generates from its Go types.
-var generated = []string{"types/dispatch.d.ts", "types/testing.d.ts", "config.schema.json"}
-
-// TestGeneratedFilesMatchTheGoTypes is a repo check, not a behavior test: it compares committed
-// files against what `dispatch rules init` generates, and fails when a Go type, an action, an event or
-// a config key changes without the committed declarations and schema. Run it
-// with UPDATE_GENERATED=1 to rewrite them.
-func TestGeneratedFilesMatchTheGoTypes(t *testing.T) {
-	t.Parallel()
-	// The harness fills in default [rules] keys, which would hide a key removed from the shipped table.
-	d := newDispatch(t, dispatchOptions{ExactRules: true})
-	dir := filepath.Join(t.TempDir(), "rules")
-	require.NoError(t, d.Run("rules", "init", dir).Err)
-
-	for _, name := range generated {
-		want, err := os.ReadFile(filepath.Join(dir, name))
-		require.NoError(t, err)
-		path := filepath.Join("rules", name)
-		if os.Getenv("UPDATE_GENERATED") != "" {
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-			require.NoError(t, os.WriteFile(path, want, 0o644))
-		}
-		got, err := os.ReadFile(path)
-		require.NoError(t, err)
-		assert.Equal(t, string(want), string(got), "%s is stale: run UPDATE_GENERATED=1 go test -run TestGeneratedFilesMatchTheGoTypes .", path)
-	}
-}
-
-// A repo check, not a behavior test: the committed schema must name every table the config loader reads.
+// The schema `rules init` writes names every table the config loader reads.
 func TestConfigSchemaNamesEveryTableTheLoaderReads(t *testing.T) {
 	t.Parallel()
 	var schema struct {
@@ -1068,8 +1040,7 @@ scenario(rules, "not acknowledged in the next cycle", s => {
 	assert.Contains(t, res.Stdout, "FAIL broken.test.ts: not acknowledged in the next cycle")
 }
 
-// The rules guide is what readers copy, so these two checks run its examples. They read
-// docs/rules.md, a repo check that the documented rules are not held for tickets they have no opinion on.
+// The rules guide is what readers copy, so these two tests run its examples through `rules check`.
 
 // The long-loop rule in docs/rules.md is what readers copy, so it must not hold for tickets it has no opinion on.
 func TestTheTurnsExampleInTheRulesGuideIsNotHeldForOtherTickets(t *testing.T) {
