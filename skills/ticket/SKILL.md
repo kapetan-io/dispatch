@@ -18,7 +18,7 @@ $ dispatch ticket create local --repo dispatch --title "Retry webhooks on 502" -
 LOC-7
 ```
 
-`--repo` is a `[repos.<label>]` name from `~/.config/dispatch/config.toml`. With several tables, pick the one whose `path` (expand a leading `~`) equals `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`, since a worktree's own path never matches. If the file is missing or lacks the repo's table, dispatch does not manage the repo: write the body and title with the Linear tools, add no AI or repo label and skip the checklist.
+`--repo` is a `[repos.<label>]` name from `~/.config/dispatch/config.toml`. With several tables, pick the one whose `path` (expand a leading `~`) equals `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`, since a worktree's own path never matches. If the file is missing or lacks the repo's table, dispatch does not manage the repo: write the body and title with the Linear tools, add no AI or repo label.
 
 `create linear` puts the ticket where dispatch manages it: the configured team (`--team KEY` when config.toml lists several), the AI label, the repo's label, assigned to the owner of the API key, waiting in Todo. `--label` adds a label that exists and fails otherwise. `--status` takes another paused status. `--parent`, `--blocked-by` and `--start-pr` are refused for Linear, so to file a child, create it and set its parent with the Linear tools afterwards.
 
@@ -58,9 +58,9 @@ When the ticket's purpose is to create, change or evaluate a skill, Notes for th
 - Before opening the PR, a sub-agent loads `anthropic-skills:skill-creator` with the Skill tool, reads the changed skill and reviews it without running any test prompts, and is told to use the nearest `docs/CONTEXT.md` terms, coin no labels such as step codes, define any term in neither, and follow `dispatch:principle-verify-dont-assume` (check the claims it relies on, quote file:line, label what it didn't read as a guess). The worker addresses the review.
 - Keep the skill brief. Cut detail and rules the reader would follow without being told.
 
-## Review before you save (managed repos)
+## Review before you save
 
-You wrote the draft from a conversation the worker never saw, so you can't see what it leaves out, and your own certainty is one perspective. A guess you stated as a question, or a code fact you didn't check, costs the user a round trip. One fresh reviewer is the default, and `dispatch:principle-confidence-from-many-perspectives` decides when the ticket's risk needs more. Skip this for a `design` or `design-review` ticket, which is worked with the user present. For any other ticket, write the draft to a file in your scratchpad, with a copy of any cited design that isn't a repo file, and start a foreground sub-agent (`model: "sonnet"`). Give it those paths, the repo and the name of the branch the worker will build on, and nothing from the conversation, so it sees what the worker sees. Tell it to use the nearest `docs/CONTEXT.md` terms and the words the code already uses, to coin no labels such as step codes, to define any term in neither, and to follow `dispatch:principle-verify-dont-assume` (check the claims it relies on, quote file:line, label what it didn't read as a guess). Tell it to run `git fetch` and read the code from that branch (`git show origin/<base>:<path>`), not the current checkout, which may be stale.
+Start one fresh sub-agent reviewer, and use `dispatch:principle-confidence-from-many-perspectives` to decide whether the ticket needs more. Skip this for a `design` or `design-review` ticket, which is worked with the user present. For any other ticket, write the draft to a file in your scratchpad, with a copy of any cited design that isn't a repo file, and start a foreground sub-agent (`model: "sonnet"`). Give it those paths, the repo and the name of the branch the worker will build on, and nothing from the conversation, so it sees what the worker sees. Tell it to use the nearest `docs/CONTEXT.md` terms and the words the code already uses, to coin no labels such as step codes, to define any term in neither, and to follow `dispatch:principle-verify-dont-assume` (check the claims it relies on, quote file:line, label what it didn't read as a guess). Tell it to run `git fetch` and read the code from that branch (`git show origin/<base>:<path>`), not the current checkout, which may be stale.
 
 Ask it to:
 
@@ -68,7 +68,7 @@ Ask it to:
 2. Check every claim about the code against the repo: cause, repro, what exists today, what the change touches. Quote the claim and give file:line for what it found. Look for the other places the same thing lives (copies, callers, stored data, other surfaces) that the ticket doesn't mention.
 3. For each "Not decided" question, check whether the code or design already answers it or makes it moot.
 4. Name any deliverable that isn't observable at the surface, or that doesn't serve the intent.
-5. Check the draft against `dispatch:principles` and name the principles the work touches. You may add or drop any in the Principles section.
+5. Check the draft against `dispatch:principles` and name the principles the work touches.
 
 It returns the intent sentence, the principles, then only findings, each as the claim or question quoted, what the repo shows, and file:line where the finding is about code. No fixes, no praise. A claim about code it can't back with a file is not a finding, and "nothing found" is an answer. Check its intent sentence against what you meant.
 
@@ -83,7 +83,7 @@ You judge each finding, because only you know what the conversation settled. Che
 
 Review again only if you changed what the ticket asks for, not for wording. Tell the user in a line what the review changed.
 
-## Check before you save (managed repos)
+## Check before you save
 
 - Write each ticket you mention by its identifier (ENG-123) so Linear links it.
 - Write a GitHub issue or pull request as its full URL, never a bare `#N`. Linear links a bare number to whichever repo's item of that number it finds first.
@@ -91,5 +91,5 @@ Review again only if you changed what the ticket asks for, not for wording. Tell
 - Unless it's a `design` or `design-review` ticket, confirm the review ran and each finding landed in the ticket or was set aside with evidence.
 - Confirm each "Not decided" entry needs research, has no one to ask, or was declined, and that you asked every other call.
 - Re-read In plain English as the user would. If it needs the code open to make sense, rewrite it.
-- On a build ticket, confirm you chose its model and that Principles lists the reviewer's picks.
+- On a build ticket, confirm you chose its model and checked the principles.
 - On a ticket that touches a skill, confirm Notes for the worker carries each skill instruction listed above.
