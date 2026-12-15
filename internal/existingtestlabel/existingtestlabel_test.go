@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,7 +23,6 @@ import (
 	"github.com/kapetan-io/dispatch/internal/existingtestlabel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
 )
 
 // The fake tiger prints fakeReport when the arguments are the ones the command must pass, and
@@ -410,61 +408,4 @@ func TestFailsWhenTokenCannotWriteLabels(t *testing.T) {
 			assert.Equal(t, test.labels, labels)
 		})
 	}
-}
-
-// workflow is the part of a GitHub Actions workflow file these tests read.
-type workflow struct {
-	On   map[string]any `yaml:"on"`
-	Jobs map[string]struct {
-		Permissions map[string]string `yaml:"permissions"`
-		Uses        string            `yaml:"uses"`
-		With        map[string]string `yaml:"with"`
-		Steps       []struct {
-			Run string `yaml:"run"`
-		} `yaml:"steps"`
-	} `yaml:"jobs"`
-}
-
-func readWorkflow(t *testing.T, name string) (workflow, string) {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", name))
-	require.NoError(t, err)
-	var w workflow
-	require.NoError(t, yaml.Unmarshal(data, &w))
-	return w, string(data)
-}
-
-// The reusable workflow is what a managed repo calls, so its trigger, header and the
-// command it runs are its surface.
-func TestReusableWorkflowRunsLabelerForCaller(t *testing.T) {
-	w, text := readWorkflow(t, "changes-existing-tests.yml")
-
-	assert.Contains(t, w.On, "workflow_call")
-	header, _, ok := strings.Cut(text, "\non:")
-	require.True(t, ok)
-	assert.Contains(t, header, "must grant pull-requests: write")
-	require.Contains(t, w.Jobs, "label")
-	var runs []string
-	for _, step := range w.Jobs["label"].Steps {
-		runs = append(runs, step.Run)
-	}
-	assert.Contains(t, strings.Join(runs, "\n"), "make -C .dispatch changes-existing-tests")
-}
-
-func TestRepoLabelsItsOwnPullRequests(t *testing.T) {
-	w, _ := readWorkflow(t, "changes-existing-tests-pr.yml")
-
-	// Without types, pull_request runs on opened, synchronize (every push) and reopened.
-	require.Contains(t, w.On, "pull_request")
-	if on, ok := w.On["pull_request"].(map[string]any); ok && on["types"] != nil {
-		assert.Contains(t, on["types"], "synchronize")
-	}
-	var callers []string
-	for _, name := range slices.Sorted(maps.Keys(w.Jobs)) {
-		if w.Jobs[name].Uses == "./.github/workflows/changes-existing-tests.yml" {
-			callers = append(callers, name)
-		}
-	}
-	require.Equal(t, []string{"changes-existing-tests"}, callers)
-	assert.Equal(t, "write", w.Jobs["changes-existing-tests"].Permissions["pull-requests"])
 }

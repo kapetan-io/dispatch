@@ -25,8 +25,8 @@ jobs:
       - uses: dorny/paths-filter@v3.0.2
         id: filter
         with:
-          # What the Go tests and shellcheck read, testdata/ included. No test
-          # reads skills/**, evals/** or CLAUDE.md.
+          # What the Go tests and shellcheck read, testdata/ included.
+          # Neither reads skills/**, evals/**, CLAUDE.md, .github/workflows/**, .claude-plugin/** or hooks/hooks.json.
           filters: |
             code:
               - '**/*.go'
@@ -37,10 +37,7 @@ jobs:
               - 'docs/**'
               - 'rules/**'
               - 'testdata/**'
-              - '.claude-plugin/**'
-              - 'hooks/hooks.json'
               - 'scripts/shims/claude'
-              - '.github/workflows/**'
 
   # Every step carries the same condition and the job never skips, so the
   # `test` check reports a pass on a PR with nothing to test. When `changes`

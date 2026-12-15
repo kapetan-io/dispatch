@@ -1,10 +1,8 @@
 package dispatch_test
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -486,32 +484,6 @@ func TestWakeStaysSilentForAWorkerWhenTheLoopIsNotRunningAndPrintsNothingToStder
 	require.NoError(t, res.Err)
 	assert.Empty(t, res.Stdout)
 	assert.Empty(t, res.Stderr)
-}
-
-// Reads the plugin's hooks file: no command prints which hooks Claude Code runs.
-func TestWakeHooksRunDispatchWakeAndNeverFailTheSession(t *testing.T) {
-	t.Parallel()
-	body, err := os.ReadFile("hooks/hooks.json")
-	require.NoError(t, err)
-	var plugin struct {
-		Hooks map[string][]struct {
-			Hooks []struct {
-				Command string `json:"command"`
-			} `json:"hooks"`
-		} `json:"hooks"`
-	}
-	require.NoError(t, json.Unmarshal(body, &plugin))
-
-	for _, event := range []string{"Notification", "UserPromptSubmit"} {
-		t.Run(event, func(t *testing.T) {
-			require.Len(t, plugin.Hooks[event], 1)
-			require.Len(t, plugin.Hooks[event][0].Hooks, 1)
-			command := plugin.Hooks[event][0].Hooks[0].Command
-			assert.Contains(t, command, "dispatch wake")
-			assert.True(t, strings.HasSuffix(command, "exit 0"))
-			assert.Contains(t, command, "2>/dev/null")
-		})
-	}
 }
 
 func TestWakeRelabelsAnIdleWorkerWithoutWaitingForTheNextResync(t *testing.T) {

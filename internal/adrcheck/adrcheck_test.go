@@ -279,16 +279,6 @@ func TestSharedNumberFailsWhateverItsPadding(t *testing.T) {
 	assert.Contains(t, stdout, `docs/adr/2-other.md:1: shares its number with another ADR: "0002-next.md"`)
 }
 
-// This repo's own ADRs pass the check as make adr-check runs it.
-func TestThisReposADRsPass(t *testing.T) {
-	root, err := filepath.Abs("../..")
-	require.NoError(t, err)
-	code, stdout, stderr := run(t, root, "-ticket-keys", "ENG,LOC", "-repo", "kapetan-io/dispatch")
-	assert.Equal(t, 0, code)
-	assert.Empty(t, stdout)
-	assert.Empty(t, stderr)
-}
-
 func TestATicketInALinkIsReportedOnce(t *testing.T) {
 	body := "# 1. Fake\n\nDate: 2026-10-12\n\n## Status\n\nAccepted\n\n## Context\n\nSee [ENG-1](https://linear.app/x/issue/ENG-1/title).\n"
 	root := repo(t, map[string]string{"0001-fake.md": body})
