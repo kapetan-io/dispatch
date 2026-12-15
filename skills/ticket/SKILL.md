@@ -45,7 +45,7 @@ Use these sections in this order.
 2. **What it delivers.** A bullet list. Each item must be observable at the surface (a command's output, an API response, a file that appears). For a bug, put `## What happened` and `## Cause` sections, with your evidence, between In plain English and this section.
 3. **Governing design.** The documents the worker must read, by path or link, and the part of each that applies. Say what the change touches and whether it ships additively or behind a flag, or "none" if there is no design.
 4. **Not decided here (ask, don't assume).** Product behavior, public contract, security default and ADR questions are the user's. Sort each one, including any the review below turns up. If this conversation has the facts the user needs to answer it, ask the user before you save and write the answer into the ticket as theirs ("the user wants X"). Otherwise list it here, which means one of three things: answering needs research you can't do now, no user is present (a worker breaking down its own ticket), or the user chose not to decide it. With none listed, write "Nothing open". Don't write a guess as if it were settled. A `design` or `design-review` ticket keeps its questions for the design session.
-5. **Principles.** The skills from `dispatch:principles` that apply to the work, one per line as `` `dispatch:principle-<name>` `` and a few words on why it applies. The reviewer below picks them, so a ticket in an unmanaged repo, a `design` ticket and a `design-review` ticket omit the section.
+5. **Principles.** The principles from `dispatch:principles` that apply to the work, each with a few words on why.
 6. **Notes for the worker.** Anything that saves time, such as an example ticket in the same format, a trap you hit, a binary it must not touch, or a suggested approach labelled as one.
 
 Set an attribute with `--attr key=value` on `create`, and change one later with `dispatch ticket edit <id> --attr key=value` or remove it with `--unset-attr key`, on either system.
@@ -68,7 +68,7 @@ Ask it to:
 2. Check every claim about the code against the repo: cause, repro, what exists today, what the change touches. Quote the claim and give file:line for what it found. Look for the other places the same thing lives (copies, callers, stored data, other surfaces) that the ticket doesn't mention.
 3. For each "Not decided" question, check whether the code or design already answers it or makes it moot.
 4. Name any deliverable that isn't observable at the surface, or that doesn't serve the intent.
-5. Read `dispatch:principles` and name only the principles the work touches by full skill name, each with a few words on why. Tell it to load a candidate to check it applies. Those become the Principles section.
+5. Name the principles from `dispatch:principles` the work touches, each with a few words on why. Add or drop any in the Principles section as you see fit.
 
 It returns the intent sentence, the principles, then only findings, each as the claim or question quoted, what the repo shows, and file:line where the finding is about code. No fixes, no praise. A claim about code it can't back with a file is not a finding, and "nothing found" is an answer. Check its intent sentence against what you meant.
 
