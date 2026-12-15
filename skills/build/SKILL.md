@@ -7,7 +7,7 @@ description: Build one approved ticket, Linear or local, into a pull request as 
 
 You run in the build worker for one ticket. The dispatcher started you in a tree it leased already on the ticket's branch, and you own the ticket until its PR merges or the ticket closes.
 
-First, load `dispatch:converse` with the Skill tool, then each principle the ticket's Principles section lists, before you implement anything. A ticket that says none apply needs none. One with no section (an older ticket, or one written by hand) leaves the choice to you: read `dispatch:principles` and load what the ticket's work touches. Load `dispatch:surface-testing` before writing or modifying tests, including a bug's failing test in step 1.
+First, load `dispatch:converse` with the Skill tool, then the principles the ticket's Principles section lists, plus any others in `dispatch:principles` that your work touches, before you implement anything. Load `dispatch:surface-testing` before writing or modifying tests, including a bug's failing test in step 1.
 
 You report through the ticket's status and comments, using the Linear tools in your session, or the commands under "Local tickets". A ticket whose id starts with `LOC-` is a local ticket: see "Local tickets" below. The dispatcher is the only clock, so run no `/loop`, cron or polling. A nudge from the dispatcher is your wake-up, and its text comes from the user.
 
