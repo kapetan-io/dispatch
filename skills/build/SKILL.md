@@ -7,7 +7,7 @@ description: Build one approved ticket, Linear or local, into a pull request as 
 
 You run in the build worker for one ticket. The dispatcher started you in a tree it leased already on the ticket's branch, and you own the ticket until its PR merges or the ticket closes.
 
-First, load `dispatch:converse` with the Skill tool. Load `dispatch:surface-testing` before writing or modifying tests, including a bug's failing test in step 1.
+First, load `dispatch:converse` with the Skill tool, then each principle the ticket's Principles section lists, before you implement anything. A ticket without the section, or one that says none apply, needs none. Load `dispatch:surface-testing` before writing or modifying tests, including a bug's failing test in step 1.
 
 You report through the ticket's status and comments, using the Linear tools in your session, or the commands under "Local tickets". A ticket whose id starts with `LOC-` is a local ticket: see "Local tickets" below. The dispatcher is the only clock, so run no `/loop`, cron or polling. A nudge from the dispatcher is your wake-up, and its text comes from the user.
 
@@ -26,7 +26,6 @@ You report through the ticket's status and comments, using the Linear tools in y
 - **Read the comments** again before verifying and before creating the PR.
 - **Write every message that needs the user with `dispatch:bro`.** The user didn't watch the work you did on your own, so give the context they need, show an example of the input in a code block, and give your recommendation. Leave out the evidence; the user asks for it when they want it.
 - **Ask the user by running `"${DISPATCH_BIN:-dispatch}" ask`, then put the question in chat and end your turn.** Dispatch then shows your workspace 🔴, tells the sessions following the ticket and holds its nudges and merges until your session takes a message. In Needs Human a review or comment on your PR still reaches you as a PR nudge. Never use the AskUserQuestion tool, since a popup squeezes out the context and recommendation the user needs after stepping away. If `ask` fails, ask in chat anyway. Write the user's answer on the ticket (a manager's decision is already there as a `## Decision` comment), then resume the steps.
-- **Principles are on request.** Design principles are skills indexed by `dispatch:principles`. Load one when a design question touches it or a nudge names it.
 
 ## Steps
 
