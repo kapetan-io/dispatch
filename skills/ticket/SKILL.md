@@ -68,7 +68,7 @@ Ask it to:
 2. Check every claim about the code against the repo: cause, repro, what exists today, what the change touches. Quote the claim and give file:line for what it found. Look for the other places the same thing lives (copies, callers, stored data, other surfaces) that the ticket doesn't mention.
 3. For each "Not decided" question, check whether the code or design already answers it or makes it moot.
 4. Name any deliverable that isn't observable at the surface, or that doesn't serve the intent.
-5. Name the principles from `dispatch:principles` the work touches, each with a few words on why. Add or drop any in the Principles section as you see fit.
+5. Check the draft against `dispatch:principles` and name the principles the work touches, each with a few words on why. You may add or drop any in the Principles section.
 
 It returns the intent sentence, the principles, then only findings, each as the claim or question quoted, what the repo shows, and file:line where the finding is about code. No fixes, no praise. A claim about code it can't back with a file is not a finding, and "nothing found" is an answer. Check its intent sentence against what you meant.
 
