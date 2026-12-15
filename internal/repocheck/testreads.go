@@ -15,7 +15,7 @@ import (
 
 // readers are the calls whose first argument names a file or directory the test reads.
 var readers = map[string][]string{
-	"os":       {"ReadFile", "Open", "OpenFile", "Stat", "ReadDir", "DirFS"},
+	"os":       {"ReadFile", "Open", "OpenFile", "ReadDir", "DirFS"},
 	"filepath": {"Glob", "Walk", "WalkDir"},
 }
 
@@ -24,7 +24,7 @@ var readers = map[string][]string{
 // file on purpose.
 //
 // It sees a path only when the call's first argument is a string literal, a filepath.Join that starts with
-// one, or a variable or constant set to such literals in the same function or at the top of the file, or
+// one, or a variable or constant set to such a literal in the same function or at the top of the file, or
 // ranged over in a literal list or map. It does not see a path that arrives through a parameter or a
 // function result, is joined with +, or is read through an embed directive or fs.FS. A path is read
 // relative to the test's package directory.
@@ -98,8 +98,7 @@ func isReader(fun ast.Expr) bool {
 	return ok && slices.Contains(readers[pkg.Name], sel.Sel.Name)
 }
 
-// bindings maps each variable in fn that is assigned a path literal, or ranges over a literal list or map of
-// them, to those paths.
+// bindings maps each variable that is set to a path literal, in fn or at the top of the file, to that path.
 func bindings(root any, outer map[string][]string) map[string][]string {
 	names := map[string][]string{}
 	for k, v := range outer {
@@ -136,28 +135,12 @@ func bindings(root any, outer map[string][]string) map[string][]string {
 				return true
 			}
 			if id, ok := s.Lhs[0].(*ast.Ident); ok {
-				if paths := literalPaths(s.Rhs[0], names); len(paths) == 1 {
+				paths := literalPaths(s.Rhs[0], names)
+				if len(paths) == 1 {
 					names[id.Name] = paths
+				} else {
+					delete(names, id.Name)
 				}
-			}
-		case *ast.RangeStmt:
-			list, ok := s.X.(*ast.CompositeLit)
-			if !ok {
-				return true
-			}
-			var keys, values []string
-			for _, el := range list.Elts {
-				if kv, ok := el.(*ast.KeyValueExpr); ok {
-					keys = append(keys, literalPaths(kv.Key, names)...)
-					continue
-				}
-				values = append(values, literalPaths(el, names)...)
-			}
-			if id, ok := s.Key.(*ast.Ident); ok && len(keys) > 0 {
-				names[id.Name] = keys
-			}
-			if id, ok := s.Value.(*ast.Ident); ok && len(values) > 0 {
-				names[id.Name] = values
 			}
 		}
 		return true

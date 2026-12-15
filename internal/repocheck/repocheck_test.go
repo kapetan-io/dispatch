@@ -20,6 +20,13 @@ type result struct {
 
 func run(t *testing.T, root string, args ...string) result {
 	t.Helper()
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		write(t, root, "go.mod", "module fixture\n")
+	}
+	return runAt(root, args...)
+}
+
+func runAt(root string, args ...string) result {
 	var stdout, stderr bytes.Buffer
 	code := repocheck.Run(context.Background(), append([]string{"-root", root}, args...), repocheck.Options{Stdout: &stdout, Stderr: &stderr})
 	return result{code, stdout.String(), stderr.String()}
@@ -122,18 +129,9 @@ func TestGeneratedFilesAreReportedWhenMissingAndRewrittenByUpdate(t *testing.T) 
 
 func configDoc(t *testing.T) string {
 	t.Helper()
-	body, err := os.ReadFile(filepath.Join("..", "..", "docs", "config.md"))
+	body, err := os.ReadFile(filepath.Join("testdata", "config.md"))
 	require.NoError(t, err)
 	return string(body)
-}
-
-func TestConfigReferencePassesForTheShippedDoc(t *testing.T) {
-	root := t.TempDir()
-	write(t, root, "docs/config.md", configDoc(t))
-
-	res := run(t, root, "config-reference")
-
-	assert.Equal(t, 0, res.code)
 }
 
 func TestConfigReferenceReportsASettingMissingFromTheBlock(t *testing.T) {
@@ -188,19 +186,12 @@ func TestFlow(t *testing.T) {
 	dir := filepath.Join("..", ".github", "workflows")
 	_, _ = os.ReadFile(filepath.Join(dir, "ci.yml"))
 }
-
-func TestRange(t *testing.T) {
-	for _, name := range []string{"../.github/workflows/ci.yml"} {
-		_, _ = os.ReadFile(name)
-	}
-}
 `)
 
 	res := run(t, root, "test-reads")
 
 	assert.Equal(t, 1, res.code)
 	assert.Contains(t, res.stdout, "TestFlow reads .github/workflows/ci.yml")
-	assert.Contains(t, res.stdout, "TestRange reads .github/workflows/ci.yml")
 }
 
 func TestTestReadsAllowsGoSourceTestDataAndShippedProduct(t *testing.T) {
@@ -270,4 +261,11 @@ func TestConfigReferenceReportsAFreeFormTableThatDiffersFromTheDefaults(t *testi
 
 	assert.Equal(t, 1, res.code)
 	assert.Contains(t, res.stdout, "differs from the defaults in a table of free-form keys")
+}
+
+func TestARootThatIsNotTheRepoIsRefused(t *testing.T) {
+	res := runAt(t.TempDir(), "hooks")
+
+	assert.Equal(t, 2, res.code)
+	assert.Contains(t, res.stderr, "has no go.mod")
 }

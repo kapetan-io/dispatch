@@ -10,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -43,6 +45,10 @@ func Run(ctx context.Context, args []string, opts Options) int {
 	root := flags.String("root", ".", "the repo to check")
 	update := flags.Bool("update", false, "rewrite the generated files instead of reporting the ones that are stale")
 	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if _, err := os.Stat(filepath.Join(*root, "go.mod")); err != nil {
+		fmt.Fprintf(opts.Stderr, "repocheck: -root %q has no go.mod, so it is not the repo root\n", *root)
 		return 2
 	}
 	var names []string
