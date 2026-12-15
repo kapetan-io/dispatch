@@ -63,7 +63,7 @@ func configReference(_ context.Context, root string, _ bool) ([]string, error) {
 	got.Plugins.Local.On = false
 	got.Repos, want.Repos = nil, nil
 	problems = append(problems, differences(flatten(reflect.ValueOf(got), ""), flatten(reflect.ValueOf(want), ""))...)
-	if len(problems) == 0 && !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got.Rules, want.Rules) || !reflect.DeepEqual(got.HTTP, want.HTTP) || !reflect.DeepEqual(got.Harness, want.Harness) {
 		problems = append(problems, configDoc+": the reference block loads to a config that differs from the defaults in a table of free-form keys, such as [rules], [http] or [harness]")
 	}
 
