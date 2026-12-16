@@ -72,7 +72,7 @@ Urgent means something is exposed now. High means a worker is stopped until the 
 | -- | -- |
 | a turn | the user answers in chat, or the worker moved past the turn |
 | `pr<number>` | the PR is merged or closed |
-| `filed` | it has `ai`, it is started, or it closes |
+| `filed` | it is started or closes |
 | `test-change` | the PR is merged or closed, or the change is gone or authorized on the PR |
 | any other | the user answers in chat, what raised it no longer holds at a fresh read, or the ticket closes |
 
