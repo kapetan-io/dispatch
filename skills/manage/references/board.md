@@ -20,7 +20,7 @@ type Card = {
   pr?: { number: number; url: string };
   emoji?: string;             // the workspace emoji as last read
   turn?: string;              // the turn's `at` exactly as `dispatch turn` printed it
-  since: string;              // RFC 3339, when it began waiting on the user; never moved later
+  since: string;              // RFC 3339, when it began waiting on the user (now if unknown); never moved later
 };
 
 // activity/<ticket>          One per ticket you watch, replaced in place.
@@ -87,6 +87,6 @@ Read each card's facts fresh from Linear (`dispatch ticket list` for `LOC-` tick
    - `set` `manager/wake` last, with `at` now and `trouble` when `dispatch run` is not running.
 
    At an event, cover only the event's ticket, since the next wake reads the rest. A write refused for a stale version means another session wrote since your read, so leave the board to the next wake.
-4. **Chat.** End with one line counting the cards in the Answer (input, approval, security), Accept (recommendation) and Review (review) lanes: `Board: 2 answer, 1 accept, 3 review. <link>`. After a stale-version refusal, count the cards your read found.
+4. **Chat.** End with one line counting the cards in the Answer (input, approval, security), Accept (recommendation) and Review (review) lanes: `Board: 2 answer, 1 accept, 3 review. <link>`, with the link `get_artifact` gives. After a stale-version refusal, count the cards your read found.
 
 When the artifact tools are missing, the board cannot be read, or a write fails for any reason but a stale version, skip steps 2 and 3 or what is left of them, do the rest of your work as usual, and in chat list each card you would have written (not the Manager activity), one line each with its ticket, title and what it needs, then the error. You then cannot see which turns have a card, so judge which questions are the user's as you would without a board.
