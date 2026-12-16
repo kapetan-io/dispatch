@@ -76,8 +76,10 @@ Urgent means something is exposed now. High means a worker is stopped until the 
 
 ## The steps
 
+Read each card's facts fresh from Linear (`dispatch ticket list` for `LOC-` tickets), each ticket's workspace emoji (`docs/worker-states.md`) and GitHub, never from memory, whether or not the board can be read.
+
 1. **Find the board.** Load the artifact tools with ToolSearch (`+claude-artifacts db`) if they are deferred. Read the board's slug from `<dir>/board`. With no file, call `list_artifacts` with the query `Dispatch attention dashboard`, take the artifact whose title is exactly that (the query matches any title containing it), and write its slug to the file. Only when there is no slug or `get_artifact` says it is gone, and no artifact has the title, publish `index.html` and `board.js` from `board/` in this skill's folder with `publish_files`, by absolute path and under those names, then `declare_capabilities` with `{db: {}}`, write the slug to the file and give the link in chat. The slug file keeps one missed lookup from publishing a second board.
-2. **Read** `cards`, `activity` and `manager/wake` with `db_list` and `db_get`, keeping each document's version. Read each card's facts fresh from Linear (`dispatch ticket list` for `LOC-` tickets), each ticket's workspace emoji (`docs/worker-states.md`) and GitHub.
+2. **Read** `cards`, `activity` and `manager/wake` with `db_list` and `db_get`, keeping each document's version.
 3. **Bring the board in line**, after the skill's work for the wake or event, in one `db_write`, more when over 50 operations with `manager/wake` in the last:
    - `set` each card the table calls for at this read that is missing or whose urgency, emoji or PR changed. Keep its `since`, and its words unless what it asks changed.
    - `delete` each card the table above says has left.
@@ -85,6 +87,6 @@ Urgent means something is exposed now. High means a worker is stopped until the 
    - `set` `manager/wake` last, with `at` now and `trouble` when `dispatch run` is not running.
 
    At an event, cover only the event's ticket, since the next wake reads the rest. A write refused for a stale version means another session wrote since your read, so leave the board to the next wake.
-4. **Chat.** End with one line counting the cards in the Answer (input, approval, security), Accept (recommendation) and Review (review) lanes: `Board: 2 answer, 1 accept, 3 review. <link>`.
+4. **Chat.** End with one line counting the cards in the Answer (input, approval, security), Accept (recommendation) and Review (review) lanes: `Board: 2 answer, 1 accept, 3 review. <link>`. After a stale-version refusal, count the cards your read found.
 
-When the artifact tools are missing, the board cannot be read, or a write fails for any reason but a stale version, skip steps 2 and 3 or what is left of them, do the rest of your work as usual, and in chat list each card you would have written, one line each with its ticket, title and what it needs, then the error. You then cannot see which turns have a card, so judge which questions are the user's as you would without a board.
+When the artifact tools are missing, the board cannot be read, or a write fails for any reason but a stale version, skip steps 2 and 3 or what is left of them, do the rest of your work as usual, and in chat list each card you would have written (not the Manager activity), one line each with its ticket, title and what it needs, then the error. You then cannot see which turns have a card, so judge which questions are the user's as you would without a board.

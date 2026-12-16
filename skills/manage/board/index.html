@@ -30,7 +30,7 @@ section{display:flex;flex-direction:column;gap:8px}
 .card.Low{background:#0d1117}
 .card.mgr{background:#0d1117;border-style:dashed}
 .card.seen{animation:none}.card.seen.Urgent{animation:alarm 2.4s ease-in-out infinite}
-.card.leave{animation:leave .3s ease-in forwards}
+.card.leave,.card.seen.Urgent.leave{animation:leave .3s ease-in forwards}
 .card:hover,.card:focus-within{border-color:#58a6ff}
 .open{text-align:left;background:transparent;border:0;padding:12px 16px 8px;display:flex;flex-direction:column;gap:6px;color:inherit;font-size:inherit}
 .top{display:flex;align-items:center;gap:8px;min-height:28px}
@@ -157,7 +157,9 @@ aside .links{padding:0;font-size:14px}
     box.appendChild(el('span', 'text', m.text));
     if (m.decision) {
       const d = el('span', 'text');
-      d.appendChild(document.createTextNode('Decided ' + m.decision.age + ': '));
+      d.appendChild(document.createTextNode('Decided '));
+      d.appendChild(el('span', 'decided', m.decision.age));
+      d.appendChild(document.createTextNode(': '));
       d.appendChild(link(m.decision.text, m.decision.url));
       box.appendChild(d);
     }
@@ -177,7 +179,7 @@ aside .links{padding:0;font-size:14px}
     for (const item of items) {
       const id = key + '/' + item.id;
       keep.add(id);
-      const sig = JSON.stringify(Object.assign({}, item, { age: '' }));
+      const sig = JSON.stringify(Object.assign({}, item, { age: '', decision: item.decision && Object.assign({}, item.decision, { age: '' }) }));
       let node = nodes.get(id);
       if (node && node.classList.contains('leave')) node = null;
       if (!node || node.dataset.sig !== sig) {
@@ -188,6 +190,7 @@ aside .links{padding:0;font-size:14px}
         nodes.set(id, node);
       }
       node.querySelector('.age').textContent = item.age;
+      if (item.decision) node.querySelector('.decided').textContent = item.decision.age;
       list.appendChild(node);
     }
     for (const [id, n] of nodes) {
@@ -236,22 +239,33 @@ aside .links{padding:0;font-size:14px}
     place('activity', a.list, view.activity, activityNode);
     drawDrawer();
   };
+  // The page's own problems, by source, shown in their own line so a redraw of the wake
+  // record's trouble never hides them. Each clears when its source next succeeds.
+  const problems = {};
+  const say = (key, m) => {
+    if (m) problems[key] = m; else delete problems[key];
+    const t = document.getElementById('problem');
+    t.textContent = Object.values(problems).join(' ');
+    t.hidden = !t.textContent;
+  };
   let loaded = false;
-  const redraw = () => { if (!loaded) return; try { draw(); } catch (e) { say('Drawing the board failed: ' + e.message); } };
-  // The page's own problems go in their own line, so a redraw of the wake record's trouble never hides them.
-  const say = (m) => { const t = document.getElementById('problem'); t.textContent = m; t.hidden = false; };
+  const redraw = () => {
+    if (!loaded) return;
+    try { draw(); say('draw'); } catch (e) { say('draw', 'Drawing the board failed: ' + e.message); }
+  };
+  const got = (key) => { clearTimeout(timer); say('wait'); say(key); loaded = true; };
   const docs = (snap) => (snap.docs || []).map((d) => ({ id: d.id, data: d.data() || {} }));
 
-  const timer = setTimeout(() => say('No answer from the board\'s database after 10 seconds.'), 10000);
+  const timer = setTimeout(() => say('wait', 'No answer from the board\'s database after 10 seconds.'), 10000);
   const use = window.claude && window.claude.use;
-  if (!use) { clearTimeout(timer); say('This view has no database access.'); }
+  if (!use) { clearTimeout(timer); say('db', 'This view has no database access.'); }
   else use('db').then((db) => {
-    if (!db) { clearTimeout(timer); say('This view has no database access. Are you signed in?'); return; }
-    const fail = (what) => (e) => { clearTimeout(timer); say('Reading ' + what + ' failed: ' + (e && e.message || e)); };
-    db.collection('cards').onSnapshot((s) => { clearTimeout(timer); loaded = true; records.cards = docs(s); redraw(); }, fail('the cards'));
-    db.collection('activity').onSnapshot((s) => { records.activity = docs(s); redraw(); }, fail('the manager activity'));
-    db.doc('manager/wake').onSnapshot((s) => { records.wake = s.exists ? s.data() : null; redraw(); }, fail('the wake record'));
-  }).catch((e) => { clearTimeout(timer); say('Opening the database failed: ' + (e && e.message || e)); });
+    if (!db) { clearTimeout(timer); say('db', 'This view has no database access. Are you signed in?'); return; }
+    const fail = (key, what) => (e) => { got(); say(key, 'Reading ' + what + ' failed: ' + (e && e.message || e)); redraw(); };
+    db.collection('cards').onSnapshot((s) => { got('cards'); records.cards = docs(s); redraw(); }, fail('cards', 'the cards'));
+    db.collection('activity').onSnapshot((s) => { got('activity'); records.activity = docs(s); redraw(); }, fail('activity', 'the manager activity'));
+    db.doc('manager/wake').onSnapshot((s) => { got('wake'); records.wake = s.exists ? s.data() : null; redraw(); }, fail('wake', 'the wake record'));
+  }).catch((e) => { clearTimeout(timer); say('db', 'Opening the database failed: ' + (e && e.message || e)); });
   // Ages are measured from now, so redraw each minute to keep them true.
   setInterval(redraw, 60000);
 }
