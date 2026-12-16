@@ -230,12 +230,12 @@ aside .links{padding:0;font-size:14px}
     for (const l of view.lanes) {
       const e = laneEls[l.name];
       e.count.textContent = l.cards.length;
-      e.empty.hidden = l.cards.length > 0;
+      e.empty.hidden = l.cards.length > 0 || 'cards' in problems;
       place(l.name, e.list, l.cards, cardNode);
     }
     const a = laneEls.activity;
     a.count.textContent = view.activity.length;
-    a.empty.hidden = view.activity.length > 0;
+    a.empty.hidden = view.activity.length > 0 || 'activity' in problems;
     place('activity', a.list, view.activity, activityNode);
     drawDrawer();
   };
