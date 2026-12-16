@@ -181,6 +181,30 @@ _Avoid_: transcript (Claude's own file), last message
 The `## Decision` comment a manager posts on the ticket that asked, naming the turn it answers.
 _Avoid_: answer, reply
 
+**Board**:
+The artifact page, titled Dispatch attention dashboard, where the manager shows each card and the user answers it.
+_Avoid_: inbox, the Linear board (say "in Linear")
+
+**Card**:
+One open question or one thing to review on the board, of kind input, approval, recommendation, review or security. The manager is its only writer. Kind `review` means a PR waits on the user, not a PR review and not a peer review ticket.
+_Avoid_: item, alert, notification, Status entry
+
+**Board answer**:
+What the user tapped or typed on a card, written only by the board page. A card with one that is not withdrawn shows grey.
+_Avoid_: decision, reply alone
+
+**Taken answer**:
+A board answer the manager has read and removed from its card, kept on the board until the worker has it or the user can see why not. One that answered no turn is kept after delivery, as `passed on`, so its card does not come back while what raised it still holds.
+_Avoid_: pending answer, hand-off
+
+**Manager activity**:
+The board's lane of one entry per followed ticket, saying what the manager waits on and the latest decision it made without the user, plus any taken answer that has not reached its worker. It has no buttons.
+_Avoid_: log, feed
+
+**Urgency**:
+How soon a card needs the user, on the board's own scale Urgent, High, Normal, Low.
+_Avoid_: priority (Linear's field)
+
 **Session log**:
 The file of one worker session's commands, other messages (each only its time, and whether it is a task notice), asks (each only its time) and turns, appended by the running dispatch from the hooks' reports and `dispatch ask`, and read by the world.
 _Avoid_: transcript (Claude's own file), history (dispatch's segments)
