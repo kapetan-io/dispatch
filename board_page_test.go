@@ -164,8 +164,9 @@ func TestBoardCardWithNoPRHasNoPRLink(t *testing.T) {
 	assert.Nil(t, v.Lanes[0].Cards[0].PR)
 }
 
-// Card text can come from a worker's closing message, which can quote a web page.
-func TestBoardKeepsMarkupAsTextAndLinksOnlyHTTPS(t *testing.T) {
+// Card text can come from a worker's closing message, which can quote a web page. The view
+// passes markup through untouched for the page to set as text, and drops every non-https link.
+func TestBoardPassesMarkupThroughAndLinksOnlyHTTPS(t *testing.T) {
 	v := drawBoard(t, `{cards: [{id: "x", data: {
 		kind: "input", urgency: "Normal", title: "<img src=x onerror=alert(1)>", body: "<b>hi</b>",
 		ticket: "ENG-1", ticketUrl: "javascript:alert(1)",
@@ -245,7 +246,7 @@ func TestBoardShowsASecurityAlertAsAnUrgentAnswerCard(t *testing.T) {
 }
 
 // Activity text can quote a worker's closing message too.
-func TestBoardKeepsActivityMarkupAsText(t *testing.T) {
+func TestBoardPassesActivityMarkupThrough(t *testing.T) {
 	v := drawBoard(t, `{activity: [{id: "ENG-1", data: {head: "<i>Waiting</i>", text: "<script>x()</script>",
 		ticket: "ENG-1", ticketUrl: "https://linear.app/x/issue/ENG-1", at: "`+ago(time.Minute)+`",
 		decision: {text: "<a href=javascript:x>go</a>", url: "https://linear.app/x/issue/ENG-1#c", at: "`+ago(time.Minute)+`"}}}]}`)

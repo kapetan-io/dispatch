@@ -27,7 +27,8 @@ type Card = {
 type Activity = {
   head: string;               // what it waits on, such as "Waiting on CI" or "Decided without you"
   text: string; emoji?: string; ticket: string; ticketUrl: string;
-  pr?: { number: number; url: string }; at: string;
+  pr?: { number: number; url: string };
+  at: string;                 // when head or text last changed; kept while both are unchanged
   decision?: { text: string; url: string; at: string };  // your latest `## Decision` comment on it
 };
 
@@ -61,6 +62,7 @@ A card about a turn the worker ended uses the turn's `at` as its subject and set
 | A 💤 worker with nothing left to do | `recommendation` | `done` | Normal | no, the user moves it to Done or Canceled | |
 | A ticket you recommend starting | `recommendation` | `start` | Low | yes | start it |
 | A ticket you started back in Todo or Backlog | `recommendation` | `todo` | Low | no, removing `ai` parks it | |
+| A ticket a worker filed, on the filed ticket | `recommendation` | `filed` | Low | no, the user triages it in Linear | |
 | A worker's ticket that overlaps a teammate's | `recommendation` | `overlap` | Low | no, the user marks the duplicate | |
 
 Urgent means something is exposed now. High means a worker is stopped until the user acts. Normal means finished work waits on the user. Low means nothing is stopped. Use these to place anything the table misses.
@@ -69,8 +71,9 @@ Urgent means something is exposed now. High means a worker is stopped until the 
 
 | Subject | Leaves when |
 | -- | -- |
-| a turn | the user answers in chat, or the worker moved past the turn |
+| a turn | the user answers in chat, the worker moved past the turn, or for a card that only reports trouble, the trouble cleared at a fresh read |
 | `pr<number>` | the PR is merged or closed |
+| `filed` | the user changes its status or labels, or it closes |
 | `test-change` | the PR is merged or closed, or the change is gone or authorized on the PR |
 | any other | the user answers in chat, what raised it no longer holds at a fresh read, or the ticket closes |
 
@@ -81,7 +84,7 @@ Read each card's facts fresh from Linear (`dispatch ticket list` for `LOC-` tick
 1. **Find the board.** Load the artifact tools with ToolSearch (`+claude-artifacts db`) if they are deferred. Read the board's slug from `<dir>/board`. With no file, call `list_artifacts` with the query `Dispatch attention dashboard`, take the artifact whose title is exactly that (the query matches any title containing it), and write its slug to the file. Only when there is no slug or `get_artifact` says it is gone, and no artifact has the title, publish `index.html` and `board.js` from `board/` in this skill's folder with `publish_files`, by absolute path and under those names, then `declare_capabilities` with `{db: {}}`, write the slug to the file and give the link in chat. The slug file keeps one missed lookup from publishing a second board.
 2. **Read** `cards`, `activity` and `manager/wake` with `db_list` and `db_get`, keeping each document's version.
 3. **Bring the board in line**, after the skill's work for the wake or event, in one `db_write`, more when over 50 operations with `manager/wake` in the last:
-   - `set` each card the table calls for at this read that is missing or whose urgency, emoji or PR changed. Keep its `since`, and its words unless what it asks changed.
+   - `set` each card the table calls for at this read that is missing or whose urgency, emoji, PR or question changed, keeping its `since`.
    - `delete` each card the table above says has left.
    - `set` the activity entry of each ticket you watch, and `delete` the entry of one that closed or whose PR merged.
    - `set` `manager/wake` last, with `at` now and `trouble` when `dispatch run` is not running.

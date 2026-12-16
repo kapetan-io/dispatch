@@ -235,7 +235,7 @@ aside .links{padding:0;font-size:14px}
     }
     const a = laneEls.activity;
     a.count.textContent = view.activity.length;
-    a.empty.hidden = view.activity.length > 0 || 'activity' in problems;
+    a.empty.hidden = view.activity.length > 0 || !settled.has('activity') || 'activity' in problems;
     place('activity', a.list, view.activity, activityNode);
     drawDrawer();
   };
@@ -253,7 +253,14 @@ aside .links{padding:0;font-size:14px}
     if (!loaded) return;
     try { draw(); say('draw'); } catch (e) { say('draw', 'Drawing the board failed: ' + e.message); }
   };
-  const got = (key) => { clearTimeout(timer); say('wait'); say(key); loaded = true; };
+  // Lanes and header mean something only once cards and the wake record have each
+  // answered or failed, so nothing is drawn, and the timer runs, until both have.
+  const settled = new Set();
+  const got = (key) => {
+    say(key); settled.add(key);
+    if (!settled.has('cards') || !settled.has('wake')) return;
+    clearTimeout(timer); say('wait'); loaded = true;
+  };
   const docs = (snap) => (snap.docs || []).map((d) => ({ id: d.id, data: d.data() || {} }));
 
   const timer = setTimeout(() => say('wait', 'No answer from the board\'s database after 10 seconds.'), 10000);
@@ -261,7 +268,7 @@ aside .links{padding:0;font-size:14px}
   if (!use) { clearTimeout(timer); say('db', 'This view has no database access.'); }
   else use('db').then((db) => {
     if (!db) { clearTimeout(timer); say('db', 'This view has no database access. Are you signed in?'); return; }
-    const fail = (key, what) => (e) => { got(); say(key, 'Reading ' + what + ' failed: ' + (e && e.message || e)); redraw(); };
+    const fail = (key, what) => (e) => { got(key); say(key, 'Reading ' + what + ' failed: ' + (e && e.message || e)); redraw(); };
     db.collection('cards').onSnapshot((s) => { got('cards'); records.cards = docs(s); redraw(); }, fail('cards', 'the cards'));
     db.collection('activity').onSnapshot((s) => { got('activity'); records.activity = docs(s); redraw(); }, fail('activity', 'the manager activity'));
     db.doc('manager/wake').onSnapshot((s) => { got('wake'); records.wake = s.exists ? s.data() : null; redraw(); }, fail('wake', 'the wake record'));
