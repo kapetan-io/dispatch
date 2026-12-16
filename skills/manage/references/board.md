@@ -71,7 +71,7 @@ Urgent means something is exposed now. High means a worker is stopped until the 
 
 | Subject | Leaves when |
 | -- | -- |
-| a turn | the user answers in chat, the worker moved past the turn, or for a card that only reports trouble, the trouble cleared at a fresh read |
+| a turn | the user answers in chat, or the worker moved past the turn |
 | `pr<number>` | the PR is merged or closed |
 | `filed` | the user changes its status or labels, or it closes |
 | `test-change` | the PR is merged or closed, or the change is gone or authorized on the PR |
