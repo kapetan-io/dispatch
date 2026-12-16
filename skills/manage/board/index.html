@@ -123,6 +123,7 @@ aside .links{padding:0;font-size:14px}
     list.style.cssText = 'display:flex;flex-direction:column;gap:8px';
     s.appendChild(list);
     const empty = el('p', 'empty', 'Nothing waiting');
+    empty.hidden = true;
     s.appendChild(empty);
     lanesEl.appendChild(s);
     return { count, list, empty };
@@ -254,12 +255,12 @@ aside .links{padding:0;font-size:14px}
     try { draw(); say('draw'); } catch (e) { say('draw', 'Drawing the board failed: ' + e.message); }
   };
   // Lanes and header mean something only once cards and the wake record have each
-  // answered or failed, so nothing is drawn, and the timer runs, until both have.
+  // answered or failed, so nothing is drawn until both have. The timer runs until all three have.
   const settled = new Set();
   const got = (key) => {
     say(key); settled.add(key);
-    if (!settled.has('cards') || !settled.has('wake')) return;
-    clearTimeout(timer); say('wait'); loaded = true;
+    if (settled.has('cards') && settled.has('wake')) loaded = true;
+    if (settled.size === 3) { clearTimeout(timer); say('wait'); }
   };
   const docs = (snap) => (snap.docs || []).map((d) => ({ id: d.id, data: d.data() || {} }));
 

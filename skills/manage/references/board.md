@@ -48,8 +48,7 @@ A card about a turn the worker ended uses the turn's `at` as its subject and set
 | A question or approval you put to the user (an ADR question, an offer, a design ticket's question, one you could not decide) | `input` or `approval` | the turn | High | yes | tell the worker |
 | An arena that failed twice for one turn | `input` | the turn | High | yes | tell the worker |
 | A decision that never reached the worker | `input` | the turn | High | yes | tell the worker |
-| A turn with no closing message, or `dispatch run` not running | `input` | the turn | High | yes | tell the worker |
-| A question with no worker or no recorded turn | `input` | `unread-turn` | High | yes | tell the worker |
+| A turn `dispatch turn` cannot print: no worker, no recorded turn, no closing message, or `dispatch run` not running | `input` | `unread-turn` | High | yes | tell the worker |
 | A worker stuck on a question popup | `input` | `popup` | High | yes | tell the worker |
 | An unauthorized test change | `approval` | `test-change` | High | no, answer on the PR | |
 | A launch failure | `input` | `launch` | High | yes | move it back to In Progress |
@@ -73,7 +72,7 @@ Urgent means something is exposed now. High means a worker is stopped until the 
 | -- | -- |
 | a turn | the user answers in chat, or the worker moved past the turn |
 | `pr<number>` | the PR is merged or closed |
-| `filed` | the user changes its status or labels, or it closes |
+| `filed` | it has `ai`, it is started, or it closes |
 | `test-change` | the PR is merged or closed, or the change is gone or authorized on the PR |
 | any other | the user answers in chat, what raised it no longer holds at a fresh read, or the ticket closes |
 
@@ -84,7 +83,7 @@ Read each card's facts fresh from Linear (`dispatch ticket list` for `LOC-` tick
 1. **Find the board.** Load the artifact tools with ToolSearch (`+claude-artifacts db`) if they are deferred. Read the board's slug from `<dir>/board`. With no file, call `list_artifacts` with the query `Dispatch attention dashboard`, take the artifact whose title is exactly that (the query matches any title containing it), and write its slug to the file. Only when there is no slug or `get_artifact` says it is gone, and no artifact has the title, publish `index.html` and `board.js` from `board/` in this skill's folder with `publish_files`, by absolute path and under those names, then `declare_capabilities` with `{db: {}}`, write the slug to the file and give the link in chat. The slug file keeps one missed lookup from publishing a second board.
 2. **Read** `cards`, `activity` and `manager/wake` with `db_list` and `db_get`, keeping each document's version.
 3. **Bring the board in line**, after the skill's work for the wake or event, in one `db_write`, more when over 50 operations with `manager/wake` in the last:
-   - `set` each card the table calls for at this read that is missing or whose urgency, emoji, PR or question changed, keeping its `since`.
+   - `set` each card the table calls for at this read that is missing or whose urgency, emoji, PR, title or body would change, keeping its `since`.
    - `delete` each card the table above says has left.
    - `set` the activity entry of each ticket you watch, and `delete` the entry of one that closed or whose PR merged.
    - `set` `manager/wake` last, with `at` now and `trouble` when `dispatch run` is not running.
