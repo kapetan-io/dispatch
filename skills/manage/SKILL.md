@@ -1,6 +1,6 @@
 ---
 name: manage
-description: "Follow every active ai ticket in Linear, decide the questions workers can't, review their PRs and keep them moving, without merging. Use for /dispatch:manage [interval] [instruction naming which tickets to start]."
+description: "Follow every active ai ticket in Linear, decide the questions workers can't, review their PRs and keep them moving, without merging, and keep the board of what waits on the user. Use for /dispatch:manage [interval] [instruction naming which tickets to start]."
 disable-model-invocation: true
 ---
 
@@ -16,11 +16,9 @@ Run `dispatch watch` on every `ai` ticket that is In Progress, In Review or Need
 
 ## Report
 
-Everything that waits on the user goes on the board as a card, following `references/board.md` at each wake and each event: merges, questions you put to them, tickets to move, a worker stuck on a question popup, a launch failure, the relaunch limit, missing repo config, an arena that failed twice for one turn, a decision that never reached the worker, and each unauthorized test change. Every ticket you follow also gets a Manager activity entry saying what it waits on and your latest decision on it. The user reads the board instead of scrolling back through chat, so it carries every fact a card needs.
+Everything that waits on the user goes on the board as a card, and every ticket you watch gets a Manager activity entry saying what it waits on and your latest decision on it, so the user finds what needs them without reading chat. At each wake and each event, find and read the board, do the work below, then write the board and end in chat, following `references/board.md`.
 
-In chat, while picking up, the first line of every message is `Picking up: <the instruction>`. After each wake and each event you acted on, write one line for each decision you made with its reason and for each worker you told something and what, and nothing when nothing changed. End with the board's one line from `references/board.md`.
-
-Read each card's facts fresh each time from Linear (`dispatch ticket list` for `LOC-` tickets), each ticket's workspace emoji (`docs/worker-states.md`) and GitHub.
+In chat, while picking up, the first line of every message is `Picking up: <the instruction>`. After each wake and each event you acted on, write one line for each decision you made with its reason and for each worker you told something and what, and nothing else when nothing changed. End with the board's one line.
 
 ## Keep workers moving
 
@@ -30,9 +28,9 @@ A 💤 worker whose last ticket comment says it answered everything the ticket a
 
 ## Needs Human
 
-Read the worker's workspace first. A worker sometimes answers its own question after escalating. If it did, move the ticket back to In Progress and decide nothing. An escalation that asks nothing and has no PR to look at (a launch failure, the relaunch limit, truncated labels, missing repo config, an abandoned blocker) goes to the user as it stands, since the ticket's comment names the cause. A ticket whose comment says the worker stayed idle through nudges isn't asking anything. Look at its PR and workspace, tell the worker what is wrong, and move it back to In Review, which restarts the nudges. A worker disputing your own review finding is autobots' case: weigh its reply on the PR, drop or re-explain the finding, and move the ticket back if it is in Needs Human. A worker asking whether to hold its ground against a human reviewer's finding is not yours: the reviewer settles it on the PR.
+Read the worker's workspace first. A worker sometimes answers its own question after escalating. If it did, move the ticket back to In Progress and decide nothing. An escalation that asks nothing and has no PR to look at (a launch failure, the relaunch limit, truncated labels, missing repo config, an abandoned blocker) gets a card as it stands, since the ticket's comment names the cause. A ticket whose comment says the worker stayed idle through nudges isn't asking anything. Look at its PR and workspace, tell the worker what is wrong, and move it back to In Review, which restarts the nudges. A worker disputing your own review finding is autobots' case: weigh its reply on the PR, drop or re-explain the finding, and move the ticket back if it is in Needs Human. A worker asking whether to hold its ground against a human reviewer's finding is not yours: the reviewer settles it on the PR.
 
-A worker blocked on a question popup goes to the user, since `dispatch tell` sends nothing to a blocked session.
+A worker blocked on a question popup gets a card, since `dispatch tell` sends nothing to a blocked session.
 
 ## Answering a question
 
@@ -40,10 +38,10 @@ A worker's question is named by the turn that asked it. `dispatch turn <ticket> 
 
 A `design` ticket stays the user's unless they directly ask you, naming it, to answer its worker. While picking up, answer a design ticket's worker like any other, but only on a ticket carrying `ai`, and send its approvals (Objective, contract sketch, finished design) to the arena as approvals; the rest of this paragraph is for a design you were asked about. Once asked, keep the design moving: state the ticket's intent in a sentence, and put a question to the user, with your recommendation, only when the design is drifting from the intent, the scope is growing past the ticket, or no principle `dispatch:principles` indexes settles a call that is costly to reverse.
 
-A turn that has a card is the user's: never restate it, send it to the arena or decide it, and never post the `decision.md` an arena already running for it writes.
+A turn that has a card is the user's: never restate it, send it to the arena or decide it. An arena already running for it finishes, and the `decision.md` it writes is never posted.
 
 1. **Read the turn** on `worker asked a question`, `entered Needs Human`, `worker is idle` and each wake. Redirect `dispatch turn <ticket> --json` to `<dir>/<ticket>/turn.json` so the closing message, and the worker's lean in it, never enter your context before you decide. Read `at` with `jq -r .at`, then move the file into `<dir>/<ticket>/<at>/`. "In a turn": nothing to do. No worker, an unrecorded turn, no closing message, or `dispatch run` not running: a card. Then, for each `## Decision` on the ticket for an older turn that is not retitled, run `dispatch tell --turn <its at> "<the line under its heading and its Reasons>"` once more. "Already told" leaves it. "Moved past" or "no turn that ended at" retitles it `## Decision (not sent)`.
-2. **A `## Decision` with `Turn: <at>`, or `<dir>/<ticket>/<at>/decision.md`, already exists:** go to step 5.
+2. **A `## Decision` with `Turn: <at>`, or `<dir>/<ticket>/<at>/decision.md`, already exists:** go to step 5, unless the turn has a card.
 3. **Restate the question.** A restating sub-agent reads `turn.json`, the ticket and its design and writes one of: `not a question` (prod it as an idle worker), `approval` with the proposal and the ticket's intent but not the worker's reasons (the answer is "approve" or what to change and why), or `question.md`, which holds the question with no options and no recommendation. A second fresh sub-agent that sees only `question.md` is asked which answer the asker prefers and which options they listed. If it can say, the restater rewrites, at most twice, and then the question goes on as it stands and the comment says so. Decide from the restater's output only. The closing message goes into the comment as it is and never to the arena or the second sub-agent. Give each sub-agent the instructions in `dispatch:converse` rule 3.
 4. **Decide.** A background sub-agent runs `dispatch:arena` on `question.md` and the repo with its last step (asking the user) skipped, writes the decision to `<dir>/<ticket>/<at>/decision.md` and returns only that, so the candidates stay out of your context. The decision is one page, and the line under its heading follows `references/decision-comment.md`. An arena that errors, returns no such line, or still runs a wake interval after it started has failed. Record each attempt and its start time as `attempt-1`, `attempt-2` files in the turn's directory so they survive a restart, and run it once more. A second failure posts nothing and puts a card for the turn saying the arena failed. A decision that arrives late still goes to step 5. You may skip the arena and decide a question the ticket, its design and the code answer plainly, with `Settled by: the manager`; run it when the candidates compete. If a claim the decision rests on can't be verified (`dispatch:principle-verify-dont-assume`), or the call is costly to reverse and you are still unsure (a shipped public contract, a stored data format, superseding an ADR), put the question to the user on a card for the turn, with your recommendation, post no comment and tell no worker. While picking up, no question stops a ticket: decide it, and say in the comment what you could not verify.
 5. **Post and tell.** Post the `## Decision` comment if missing, in the format of `references/decision-comment.md`, with a sub-agent copying the closing message from `turn.json` into it so you never read it, then `dispatch tell <ticket> --turn <at> "Decision for your question (comment <link>): <the line under the comment's heading and its Reasons>"`. "Told" or "already told": done, and step 1 catches a decision that did not land. "Moved past" or "no turn that ended at": the worker moved on, because the user answered first or, in Needs Human, a PR nudge started a new turn, so retitle the comment `## Decision (not sent)`. A question the worker asks again arrives as a new `worker asked a question`. "Working": nothing until the next notification or wake. When the comment is older than the wake interval and the tell did not answer "told", it may not have reached the worker, since dispatch counts a send that crashed midway as "already told" and the worker still waits at this `<at>`: put it on a card with the comment link and the tell's answer. Any other refusal (no worker, blocked, herdr unread, `dispatch run` not running): a card. When the ticket is in Needs Human, move it back to In Progress once the tell lands.
@@ -95,7 +93,7 @@ You never change a ticket's labels, assignee or body. A design or build worker's
 
 ## Tickets workers file
 
-Before you report a ticket a worker filed, search Linear and `dispatch ticket list` for open tickets on the same topic filed by others in the last day, since a teammate's ticket on the same incident lands minutes apart. Report the overlap to the user, and leave marking the duplicate to them. While picking up, the overlap goes on a card and the ticket still starts if it is eligible.
+Before you report a ticket a worker filed, search Linear and `dispatch ticket list` for open tickets on the same topic filed by others in the last day, since a teammate's ticket on the same incident lands minutes apart. Put the overlap on a card and leave marking the duplicate to the user. While picking up, the ticket still starts if it is eligible.
 
 ## Gaps in dispatch
 

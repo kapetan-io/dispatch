@@ -77,7 +77,7 @@ func drawBoard(t *testing.T, records string) boardView {
 	_, err = vm.RunScript("board.js", string(src))
 	require.NoError(t, err)
 	fn, ok := sobek.AssertFunction(vm.Get("boardView"))
-	require.True(t, ok, "board.js defines boardView")
+	require.True(t, ok)
 	parsed, err := vm.RunString("(" + records + ")")
 	require.NoError(t, err)
 	out, err := fn(sobek.Undefined(), parsed, vm.ToValue(boardNow.UnixMilli()))
@@ -204,7 +204,7 @@ func TestBoardDrawsOneActivityEntryPerTicketNewestFirst(t *testing.T) {
 	assert.Nil(t, v.Activity[1].PR)
 	assert.Nil(t, v.Activity[1].Decision)
 	assert.Equal(t, "2 h ago", v.Activity[1].Age)
-	assert.Equal(t, 0, v.Header.Open, "activity entries are not cards")
+	assert.Equal(t, 0, v.Header.Open)
 }
 
 func TestBoardHeaderSaysWhenTheManagerLastWrote(t *testing.T) {
@@ -214,6 +214,8 @@ func TestBoardHeaderSaysWhenTheManagerLastWrote(t *testing.T) {
 		{"never", `{}`, "the manager has not written yet", ""},
 		{"minutes", `{wake: {at: "` + ago(3*time.Minute) + `"}}`, "last updated by the manager 3 min ago", ""},
 		{"hours", `{wake: {at: "` + ago(5*time.Hour) + `"}}`, "last updated by the manager 5 h ago", ""},
+		{"just now", `{wake: {at: "` + ago(10*time.Second) + `"}}`, "last updated by the manager just now", ""},
+		{"days", `{wake: {at: "` + ago(50*time.Hour) + `"}}`, "last updated by the manager 2 days ago", ""},
 		{"trouble", `{wake: {at: "` + ago(time.Minute) + `", trouble: "dispatch: not running"}}`,
 			"last updated by the manager 1 min ago", "dispatch: not running"},
 	} {
@@ -229,4 +231,29 @@ func TestBoardDrawsEmptyLanesWithNoRecords(t *testing.T) {
 	v := drawBoard(t, `{cards: [], activity: [], wake: null}`)
 	assert.Equal(t, map[string][]string{"Answer": {}, "Accept": {}, "Review": {}}, laneIDs(v))
 	assert.Empty(t, v.Activity)
+}
+
+func TestBoardShowsASecurityAlertAsAnUrgentAnswerCard(t *testing.T) {
+	v := drawBoard(t, `{cards: [`+
+		card("q", "input", "High", ago(3*time.Hour))+`,`+
+		card("ENG-1-security", "security", "Urgent", ago(time.Minute))+`]}`)
+
+	assert.Equal(t, []string{"ENG-1-security", "q"}, laneIDs(v)["Answer"])
+	sec := v.Lanes[0].Cards[0]
+	assert.Equal(t, "Urgent · Security alert", sec.Head)
+	assert.Equal(t, "https://linear.app/x/issue/ENG-1", sec.TicketURL)
+}
+
+// Activity text can quote a worker's closing message too.
+func TestBoardKeepsActivityMarkupAsText(t *testing.T) {
+	v := drawBoard(t, `{activity: [{id: "ENG-1", data: {head: "<i>Waiting</i>", text: "<script>x()</script>",
+		ticket: "ENG-1", ticketUrl: "https://linear.app/x/issue/ENG-1", at: "`+ago(time.Minute)+`",
+		decision: {text: "<a href=javascript:x>go</a>", url: "https://linear.app/x/issue/ENG-1#c", at: "`+ago(time.Minute)+`"}}}]}`)
+
+	require.Len(t, v.Activity, 1)
+	a := v.Activity[0]
+	assert.Equal(t, "<i>Waiting</i>", a.Head)
+	assert.Equal(t, "<script>x()</script>", a.Text)
+	require.NotNil(t, a.Decision)
+	assert.Equal(t, "<a href=javascript:x>go</a>", a.Decision.Text)
 }
