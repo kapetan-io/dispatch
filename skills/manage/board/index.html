@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dispatch attention dashboard</title>
+<meta name="claude:search" content="A kanban-style board of what waits on one person across their coding agents: questions to answer, recommendations to accept and pull requests to review, each card shaded by urgency, with a fourth lane of what the manager agent is doing. Dark, compact cards that open a details drawer.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#0d1117;color:#e6edf3;font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;overflow-x:clip}
+a{color:#58a6ff;text-decoration:none}a:hover{text-decoration:underline}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
+.page{padding:32px 24px 64px;display:flex;flex-direction:column;gap:24px}
+header h1{margin:0;font-size:34px;font-weight:700;line-height:1.2}
+header p{margin:6px 0 0;font-size:18px;color:#9da7b3}
+.dot{display:inline-block;width:8px;height:8px;border-radius:999px;background:#7ee787;margin-right:10px;vertical-align:middle;animation:beat 2s ease-in-out infinite}
+.trouble{color:#ff7b72;font-size:14px;margin-top:4px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;align-items:start}
+section{display:flex;flex-direction:column;gap:8px}
+.lh{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #30363d}
+.lh h2{margin:0;font-size:11px;font-weight:700;line-height:1.2;letter-spacing:.08em;text-transform:uppercase;color:#7ee787}
+.lh.mgr h2{color:#9da7b3}
+.count{padding:2px 9px;border-radius:999px;background:#1c2230;font-size:11px;font-weight:700;line-height:1.2}
+.empty{margin:0;padding:16px;text-align:center;font-size:14px;color:#9da7b3;border:1px dashed #30363d;border-radius:8px}
+.card{border:1px solid #30363d;border-radius:8px;display:flex;flex-direction:column;background:#161b22;transition:border-color .15s,transform .15s;animation:rise .45s cubic-bezier(.2,.7,.2,1) backwards}
+.card.Urgent{background:rgba(255,123,114,.16);border-color:rgba(255,123,114,.6);animation:rise .45s cubic-bezier(.2,.7,.2,1) backwards,alarm 2.4s ease-in-out .6s infinite}
+.card.High{background:rgba(240,136,62,.13);border-color:rgba(240,136,62,.5)}
+.card.Low{background:#0d1117}
+.card.mgr{background:#0d1117;border-style:dashed}
+.card.seen{animation:none}.card.seen.Urgent{animation:alarm 2.4s ease-in-out infinite}
+.card.leave,.card.seen.Urgent.leave{animation:leave .3s ease-in forwards}
+.card:hover,.card:focus-within{border-color:#58a6ff}
+.open{text-align:left;background:transparent;border:0;padding:12px 16px 8px;display:flex;flex-direction:column;gap:6px;color:inherit;font-size:inherit}
+.top{display:flex;align-items:center;gap:8px;min-height:28px}
+.head{font-size:11px;font-weight:700;line-height:1.2;letter-spacing:.08em;text-transform:uppercase}
+.Urgent .head{color:#ff7b72}.High .head{color:#f0883e}.Low .head,.mgr .head{color:#9da7b3}
+.lamp{margin-left:auto;width:28px;height:28px;border-radius:999px;background:#0d1117;border:1px solid #30363d;display:inline-flex;align-items:center;justify-content:center;font-size:14px;line-height:1}
+.title{font-weight:600;line-height:1.4}
+.desc{font-size:14px;line-height:1.5;color:#9da7b3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.text{font-size:14px;line-height:1.5}
+.links{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;padding:0 16px 4px;font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.links a,.links span.l{min-height:44px;display:inline-flex;align-items:center}
+.age{margin-left:auto;color:#9da7b3}
+.veil{position:fixed;inset:0;border:0;background:rgba(13,17,23,.7);cursor:default;animation:fade .2s ease-out}
+aside{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);overflow-y:auto;background:#161b22;border-left:1px solid #30363d;border-top:4px solid #e6edf3;padding:24px;display:flex;flex-direction:column;gap:16px;animation:slide .28s cubic-bezier(.2,.7,.2,1)}
+aside.Urgent{border-top-color:#ff7b72}aside.High{border-top-color:#f0883e}aside.Low{border-top-color:#9da7b3}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chip{padding:2px 9px;border-radius:999px;font-size:11px;font-weight:700;line-height:1.2;letter-spacing:.08em;text-transform:uppercase;background:#1c2230}
+.close{margin-left:auto;min-height:44px;padding:0 8px;border:0;background:transparent;color:#9da7b3;font-size:14px}
+aside h2{margin:0;font-size:24px;font-weight:600;line-height:1.3}
+aside .links{padding:0;font-size:14px}
+.body{margin:0;white-space:pre-wrap}
+.rec{background:#1c2230;border:1px solid #30363d;border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:4px}
+.rec .head{color:#7ee787}
+[hidden]{display:none!important}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes leave{to{opacity:0;transform:scale(.96)}}
+@keyframes alarm{50%{border-color:#ff7b72}}
+@keyframes slide{from{transform:translateX(40px);opacity:0}}
+@keyframes fade{from{opacity:0}}
+@keyframes beat{50%{opacity:.25;transform:scale(.7)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (max-width:600px){.page{padding:20px 16px 48px}header h1{font-size:28px}}
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Attention dashboard</h1>
+    <p><span class="dot" aria-hidden="true"></span><span id="open">0</span> open · <span id="updated">connecting to the board…</span></p>
+    <p class="trouble" id="trouble" hidden></p>
+    <p class="trouble" id="problem" hidden></p>
+  </header>
+  <main id="lanes"></main>
+</div>
+<button class="veil" id="veil" aria-label="Close details" hidden></button>
+<aside id="drawer" aria-label="Card details" hidden>
+  <div class="chips"><span class="chip" id="d-urgency"></span><span class="chip" id="d-kind"></span><span class="age" id="d-age"></span><button class="close" id="d-close">Close</button></div>
+  <div class="links" id="d-links"></div>
+  <h2 id="d-title"></h2>
+  <p class="body" id="d-body"></p>
+  <div class="rec" id="d-rec"><span class="head">Recommendation</span><span id="d-rec-text"></span></div>
+</aside>
+<script src="board.js"></script>
+<script>
+{
+  // Every stored string is set with textContent, never as markup.
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const link = (text, url) => {
+    if (!url) return el('span', 'l', text);
+    const a = el('a', '', text);
+    a.href = url; a.target = '_blank'; a.rel = 'noopener';
+    return a;
+  };
+  const links = (box, v) => {
+    box.textContent = '';
+    if (v.ticket) box.appendChild(link(v.ticket, v.ticketUrl));
+    if (v.pr) box.appendChild(link(v.pr.label, v.pr.url));
+  };
+
+  const records = { cards: [], activity: [], wake: null };
+  const lanesEl = document.getElementById('lanes');
+  const drawer = document.getElementById('drawer'), veil = document.getElementById('veil');
+  const nodes = new Map();
+  let view = null, selected = null;
+
+  const lane = (name, mgr) => {
+    const s = el('section');
+    s.setAttribute('aria-label', name);
+    const h = el('div', 'lh' + (mgr ? ' mgr' : ''));
+    h.appendChild(el('h2', '', name));
+    const count = el('span', 'count', '0');
+    h.appendChild(count);
+    s.appendChild(h);
+    const list = el('div');
+    list.style.cssText = 'display:flex;flex-direction:column;gap:8px';
+    s.appendChild(list);
+    const empty = el('p', 'empty', 'Nothing waiting');
+    empty.hidden = true;
+    s.appendChild(empty);
+    lanesEl.appendChild(s);
+    return { count, list, empty };
+  };
+  const laneEls = { Answer: lane('Answer'), Accept: lane('Accept'), Review: lane('Review'), activity: lane('Manager activity', true) };
+
+  const cardNode = (c) => {
+    const n = el('article', 'card ' + c.urgency);
+    const open = el('button', 'open');
+    open.addEventListener('click', () => { selected = c.id; drawDrawer(); });
+    const top = el('span', 'top');
+    top.appendChild(el('span', 'head', c.head));
+    if (c.emoji) top.appendChild(el('span', 'lamp', c.emoji));
+    open.appendChild(top);
+    open.appendChild(el('span', 'title', c.title));
+    open.appendChild(el('span', 'desc', c.body));
+    open.setAttribute('aria-label', c.urgency + ', ' + c.ticket + ', ' + c.title);
+    n.appendChild(open);
+    const l = el('div', 'links');
+    links(l, c);
+    l.appendChild(el('span', 'age', c.age));
+    n.appendChild(l);
+    return n;
+  };
+  const activityNode = (m) => {
+    const n = el('article', 'card mgr');
+    const box = el('div', 'open');
+    const top = el('span', 'top');
+    top.appendChild(el('span', 'head', m.head));
+    if (m.emoji) top.appendChild(el('span', 'lamp', m.emoji));
+    box.appendChild(top);
+    box.appendChild(el('span', 'text', m.text));
+    if (m.decision) {
+      const d = el('span', 'text');
+      d.appendChild(document.createTextNode('Decided '));
+      d.appendChild(el('span', 'decided', m.decision.age));
+      d.appendChild(document.createTextNode(': '));
+      d.appendChild(link(m.decision.text, m.decision.url));
+      box.appendChild(d);
+    }
+    n.appendChild(box);
+    const l = el('div', 'links');
+    links(l, m);
+    l.appendChild(el('span', 'age', m.age));
+    n.appendChild(l);
+    return n;
+  };
+
+  // place puts each item's node in the list in order. It keeps the node of an item
+  // whose content is unchanged, so focus and the Urgent pulse survive a redraw, and
+  // only new items animate in. Items that left animate out.
+  const place = (key, list, items, make) => {
+    const keep = new Set();
+    for (const item of items) {
+      const id = key + '/' + item.id;
+      keep.add(id);
+      const sig = JSON.stringify(Object.assign({}, item, { age: '', decision: item.decision && Object.assign({}, item.decision, { age: '' }) }));
+      let node = nodes.get(id);
+      if (node && node.classList.contains('leave')) node = null;
+      if (!node || node.dataset.sig !== sig) {
+        const fresh = make(item);
+        fresh.dataset.sig = sig;
+        if (node) { fresh.classList.add('seen'); node.replaceWith(fresh); }
+        node = fresh;
+        nodes.set(id, node);
+      }
+      node.querySelector('.age').textContent = item.age;
+      if (item.decision) node.querySelector('.decided').textContent = item.decision.age;
+      list.appendChild(node);
+    }
+    for (const [id, n] of nodes) {
+      if (!id.startsWith(key + '/') || keep.has(id) || n.classList.contains('leave')) continue;
+      n.classList.add('leave');
+      list.appendChild(n);
+      setTimeout(() => { if (nodes.get(id) === n) nodes.delete(id); n.remove(); }, 300);
+    }
+  };
+
+  const drawDrawer = () => {
+    const c = selected && view && view.lanes.flatMap((l) => l.cards).find((x) => x.id === selected);
+    drawer.hidden = veil.hidden = !c;
+    if (!c) { selected = null; return; }
+    drawer.className = c.urgency;
+    document.getElementById('d-urgency').textContent = c.urgency;
+    document.getElementById('d-kind').textContent = c.kindLabel;
+    document.getElementById('d-age').textContent = c.age;
+    links(document.getElementById('d-links'), c);
+    document.getElementById('d-title').textContent = c.title;
+    document.getElementById('d-body').textContent = c.body;
+    document.getElementById('d-rec').hidden = !c.recommendation;
+    document.getElementById('d-rec-text').textContent = c.recommendation;
+  };
+  const closeDrawer = () => { selected = null; drawDrawer(); };
+  veil.addEventListener('click', closeDrawer);
+  document.getElementById('d-close').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+  const draw = () => {
+    view = boardView(records, Date.now());
+    document.getElementById('open').textContent = view.header.open;
+    document.getElementById('updated').textContent = view.header.updated;
+    const t = document.getElementById('trouble');
+    t.textContent = view.header.trouble;
+    t.hidden = !view.header.trouble;
+    for (const l of view.lanes) {
+      const e = laneEls[l.name];
+      e.count.textContent = l.cards.length;
+      e.empty.hidden = l.cards.length > 0 || 'cards' in problems;
+      place(l.name, e.list, l.cards, cardNode);
+    }
+    const a = laneEls.activity;
+    a.count.textContent = view.activity.length;
+    a.empty.hidden = view.activity.length > 0 || !settled.has('activity') || 'activity' in problems;
+    place('activity', a.list, view.activity, activityNode);
+    drawDrawer();
+  };
+  // The page's own problems, by source, shown in their own line so a redraw of the wake
+  // record's trouble never hides them. Each clears when its source next succeeds.
+  const problems = {};
+  const say = (key, m) => {
+    if (m) problems[key] = m; else delete problems[key];
+    const t = document.getElementById('problem');
+    t.textContent = Object.values(problems).join(' ');
+    t.hidden = !t.textContent;
+  };
+  let loaded = false;
+  const redraw = () => {
+    if (!loaded) return;
+    try { draw(); say('draw'); } catch (e) { say('draw', 'Drawing the board failed: ' + e.message); }
+  };
+  // Lanes and header mean something only once cards and the wake record have each
+  // answered or failed, so nothing is drawn until both have. The timer runs until all three have.
+  const settled = new Set();
+  const got = (key) => {
+    say(key); settled.add(key);
+    if (settled.has('cards') && settled.has('wake')) loaded = true;
+    if (settled.size === 3) { clearTimeout(timer); say('wait'); }
+  };
+  const docs = (snap) => (snap.docs || []).map((d) => ({ id: d.id, data: d.data() || {} }));
+
+  const timer = setTimeout(() => say('wait', 'No answer from the board\'s database after 10 seconds.'), 10000);
+  const use = window.claude && window.claude.use;
+  if (!use) { clearTimeout(timer); say('db', 'This view has no database access.'); }
+  else use('db').then((db) => {
+    if (!db) { clearTimeout(timer); say('db', 'This view has no database access. Are you signed in?'); return; }
+    const fail = (key, what) => (e) => { got(key); say(key, 'Reading ' + what + ' failed: ' + (e && e.message || e)); redraw(); };
+    db.collection('cards').onSnapshot((s) => { got('cards'); records.cards = docs(s); redraw(); }, fail('cards', 'the cards'));
+    db.collection('activity').onSnapshot((s) => { got('activity'); records.activity = docs(s); redraw(); }, fail('activity', 'the manager activity'));
+    db.doc('manager/wake').onSnapshot((s) => { got('wake'); records.wake = s.exists ? s.data() : null; redraw(); }, fail('wake', 'the wake record'));
+  }).catch((e) => { clearTimeout(timer); say('db', 'Opening the database failed: ' + (e && e.message || e)); });
+  // Ages are measured from now, so redraw each minute to keep them true.
+  setInterval(redraw, 60000);
+}
+</script>
+</body>
+</html>

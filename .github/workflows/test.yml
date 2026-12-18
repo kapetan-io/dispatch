@@ -26,10 +26,12 @@ jobs:
         id: filter
         with:
           # What the Go tests and shellcheck read, testdata/ included.
-          # Neither reads skills/**, evals/**, CLAUDE.md, .github/workflows/**, .claude-plugin/** or hooks/hooks.json.
+          # Of skills/** only skills/manage/board/ is read, by board_page_test.go. Neither reads
+          # evals/**, CLAUDE.md, .github/workflows/**, .claude-plugin/** or hooks/hooks.json.
           filters: |
             code:
               - '**/*.go'
+              - 'skills/manage/board/**'
               - 'go.mod'
               - 'go.sum'
               - 'Makefile'
