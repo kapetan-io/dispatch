@@ -1,6 +1,6 @@
 # The decision comment
 
-The manager posts one `## Decision` comment on the ticket that asked, per turn. Build and pr-respond match only the heading, the line under the heading and the `Turn:` line, and whether `Settled by:` starts `the user`.
+The manager posts one `## Decision` comment on the ticket that asked, per turn. Build and pr-respond match only the heading, the line under the heading and the `Turn:` line, and converse and pr-respond read whether `Settled by:` starts `the user`.
 
 ```
 Posted by a dispatch manage session.

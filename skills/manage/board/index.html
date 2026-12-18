@@ -270,10 +270,11 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
     document.getElementById('d-yours').hidden = !c.answered;
     document.getElementById('d-said').textContent = 'You answered: ' + c.answerText;
     const canReply = c.reply && !c.answered;
-    document.getElementById('d-replying').hidden = !(replying && canReply);
+    // While the answers cannot be read, a card may already be answered, so it takes no new answer.
+    const blind = 'answers' in problems;
+    document.getElementById('d-replying').hidden = !(replying && canReply) || blind;
     const actions = document.getElementById('d-actions');
-    // While the answers cannot be read, a card may already be answered, so it offers nothing to press.
-    actions.hidden = c.answered || (replying && canReply) || (!c.quick.length && !c.reply) || 'answers' in problems;
+    actions.hidden = c.answered || (replying && canReply) || (!c.quick.length && !c.reply) || blind;
     // Rebuilt only when the buttons change, so a redraw never takes focus from one.
     const sig = selected + '\n' + JSON.stringify(c.quick) + c.reply;
     if (actions.dataset.sig !== sig) {
@@ -302,11 +303,11 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
     if (!doc) return;
     if (!tap.undo) closeDrawer();
     const ref = db.doc('answers/' + c.id), key = 'answer/' + c.id;
-    // Undo updates, which fails once the manager has taken the answer, where a set would
-    // write a new one and show the card as restored while the answer is on its way.
+    // Undo updates, which the database refuses once the manager has taken the answer, where a
+    // set would write a new one and show the card as restored while the answer is on its way.
     (tap.undo ? ref.update(doc) : ref.set(doc)).then(() => {
       say(key);
-      if (tap.reply) { delete drafts[c.id]; if (selected === c.id) replyText.value = ''; }
+      if (!tap.undo) { delete drafts[c.id]; if (selected === c.id) replyText.value = ''; }
     }, (e) => say(key, (tap.undo ? 'Undo for ' : 'Your answer to ') + c.ticket + ' was not saved: ' + (e && e.message || e)));
   };
   document.getElementById('d-undo').addEventListener('click', () => answer({ undo: true }));
@@ -318,6 +319,11 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
 
   const draw = () => {
     view = boardView(records, Date.now());
+    // A card that left takes its unsent reply and its failed answer's message with it, so
+    // neither shows on a later card with the same id.
+    const here = new Set(view.lanes.flatMap((l) => l.cards).map((c) => c.id));
+    for (const id of Object.keys(drafts)) if (!here.has(id)) delete drafts[id];
+    for (const key of Object.keys(problems)) if (key.startsWith('answer/') && !here.has(key.slice(7))) say(key);
     document.getElementById('open').textContent = view.header.open;
     document.getElementById('updated').textContent = view.header.updated;
     const t = document.getElementById('trouble');
@@ -336,7 +342,8 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
     drawDrawer();
   };
   // The page's own problems, by source, shown in their own line so a redraw of the wake
-  // record's trouble never hides them. Each clears when its source next succeeds.
+  // record's trouble never hides them. A read's clears when that read next succeeds, and a failed
+  // answer's when that card next takes a write or leaves the board.
   const problems = {};
   const say = (key, m) => {
     if (m) problems[key] = m; else delete problems[key];

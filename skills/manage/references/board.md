@@ -20,7 +20,7 @@ type Card = {
   pr?: { number: number; url: string };
   emoji?: string;             // the workspace emoji as last read
   turn?: string;              // the turn's `at` exactly as `dispatch turn` printed it; left out
-                              // when the turn already has a decision, so the answer is told plainly
+                              // when the turn already has a decision, so the answer is told without `--turn`
   since: string;              // RFC 3339, when it began waiting on the user (now if unknown); never moved later
 };
 
@@ -42,7 +42,7 @@ type BoardAnswer = {
 };
 
 // taken/<card id>-<answeredAt, its characters replaced as in a card's subject>
-//                            An answer you have read and not yet finished with. The page shows
+//                            An answer you have taken from its card. The page shows
 //                            the last three states to the user, with `said` and `reason`.
 type TakenAnswer = BoardAnswer & {
   state: "taken" | "sending" | "passed on" | "held" | "not sent" | "may not have been sent";
@@ -59,11 +59,11 @@ A card's words come from your own read. When they would come from a worker's clo
 
 ## Kinds, subjects and urgency
 
-A card about a turn the worker ended uses the turn's `at` as its subject and sets `turn`, whatever its row. A product, contract or security question goes only on such a card, because a build worker acts on those calls only from a `## Decision` comment. "No" controls means `quick: []` and `reply: false`, and the body says where the user acts. The test change and peer review rows have none because a board answer never authorizes a change to an existing test, and a peer review worker is never told to post. The last column is what you do when the user answers.
+A card about a turn the worker ended uses the turn's `at` as its subject and sets `turn`, whatever its row, unless the turn already has a decision. A product, contract or security question goes only on such a card, because a build worker acts on those calls only from a `## Decision` comment. "No" controls means `quick: []` and `reply: false`, and the body says where the user acts. The test change and peer review rows have none because a board answer never authorizes a change to an existing test, and a peer review worker is never told to post. The last column is what you do when the user answers.
 
 | What waits on the user | Kind | Subject | Urgency | Controls | When the user answers |
 | -- | -- | -- | -- | -- | -- |
-| An open ticket labeled `security` | `security` | `security` | Urgent | yes, but Reply only when the step is the user's alone, such as a merge | tell its worker, or start it or review its PR |
+| An open ticket labeled `security` | `security` | `security` | Urgent | yes, but Reply only and a body that says what the user does when the step is the user's alone, such as a merge | tell its worker, or start it or review its PR |
 | A question or approval you put to the user (an ADR question, an offer, a design ticket's question, one you could not decide) | `input` or `approval` | the turn | High | yes | tell the worker |
 | An arena that failed twice for one turn | `input` | the turn | High | yes | tell the worker |
 | A decision that never reached the worker | `input` | the turn | High | yes | tell the worker |
@@ -127,6 +127,6 @@ Read each card's facts fresh from Linear (`dispatch ticket list` for `LOC-` tick
    At an event, cover only the event's ticket, since the next wake reads the rest. Steps 3 and 4 run every time. A write refused for a stale version means another session wrote since your read, so leave the board to the next wake.
 6. **Chat.** End with one line counting the cards in the Answer (input, approval, security), Accept (recommendation) and Review (review) lanes: `Board: 2 answer, 1 accept, 3 review. <link>`, with the link `get_artifact` gives. After a stale-version refusal, count the cards your read found.
 
-An answer the user gives you in chat is a taken answer too: in one write that also deletes its card unless its kind is `review`, `set` a taken answer as step 3 does, with the user's words as `said`, `from: "chat"`, `answeredAt` now and the card's fields, and step 4 delivers it. When the card also has a board answer, the same write takes that one with `state: "not sent"` and the reason "you answered in chat".
+An answer the user gives you in chat is a taken answer too: in one write that also deletes its card unless its kind is `review`, `set` a taken answer as step 3 does, with the user's words as `said`, `from: "chat"`, `answeredAt` now and the card's fields, and step 4 delivers it. When the card also has a board answer that is not withdrawn, the same write takes that one with `state: "not sent"` and the reason "you answered in chat".
 
 When the artifact tools are missing, the board cannot be read, or a write fails for any reason but a stale version, skip steps 2 to 5 or what is left of them, do the rest of your work as usual, and in chat list each card you would have written (not the Manager activity), one line each with its ticket, title and what it needs, then the error. You then cannot see which turns have a card, so judge which questions are the user's as you would without a board.
