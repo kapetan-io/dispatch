@@ -29,16 +29,16 @@ section{display:flex;flex-direction:column;gap:8px}
 .card.High{background:rgba(240,136,62,.13);border-color:rgba(240,136,62,.5)}
 .card.Low{background:#0d1117}
 .card.mgr{background:#0d1117;border-style:dashed}
-.card.done,.card.done.Urgent{background:#0d1117;border-color:#30363d;animation:rise .45s cubic-bezier(.2,.7,.2,1) backwards}
-.card.done .head{color:#9da7b3}.done .title,.done .desc{opacity:.55}
+.card.answered,.card.answered.Urgent{background:#0d1117;border-color:#30363d;animation:rise .45s cubic-bezier(.2,.7,.2,1) backwards}
+.card.answered .head{color:#9da7b3}.answered .title,.answered .desc{opacity:.55}
 .said{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:1px solid #30363d;font-size:14px;color:#9da7b3}
 .said::before{content:"✓";color:#7ee787;font-weight:700}
 .notice{display:flex;flex-direction:column;gap:2px;font-size:14px;line-height:1.5}
 .notice:not(:first-child){padding-top:6px;border-top:1px solid #30363d}
 .card .notice .head{color:#f0883e}.notice .why{color:#9da7b3}
 .card.seen{animation:none}.card.seen.Urgent{animation:alarm 2.4s ease-in-out infinite}
-.card.seen.done,.card.seen.done.Urgent{animation:dim .3s ease-out}
-.card.leave,.card.seen.Urgent.leave,.card.seen.done.leave{animation:leave .3s ease-in forwards}
+.card.seen.answered,.card.seen.answered.Urgent{animation:dim .3s ease-out}
+.card.leave,.card.seen.Urgent.leave,.card.seen.answered.leave{animation:leave .3s ease-in forwards}
 .card:hover,.card:focus-within{border-color:#58a6ff}
 .open{text-align:left;background:transparent;border:0;padding:12px 16px 8px;display:flex;flex-direction:column;gap:6px;color:inherit;font-size:inherit}
 .top{display:flex;align-items:center;gap:8px;min-height:28px}
@@ -134,6 +134,10 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
   const drawer = document.getElementById('drawer'), veil = document.getElementById('veil');
   const nodes = new Map();
   let view = null, selected = null, replying = false, db = null;
+  // A reply the user has typed and not sent, by card, so closing the drawer or a failed write keeps it.
+  const drafts = {};
+  const replyText = document.getElementById('d-reply-text');
+  replyText.addEventListener('input', () => { if (selected) drafts[selected] = replyText.value; });
 
   const lane = (name, mgr) => {
     const s = el('section');
@@ -155,10 +159,10 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
   const laneEls = { Answer: lane('Answer'), Accept: lane('Accept'), Review: lane('Review'), activity: lane('Manager activity', true) };
 
   const cardNode = (c) => {
-    const n = el('article', 'card ' + c.urgency + (c.answered ? ' done' : ''));
+    const n = el('article', 'card ' + c.urgency + (c.answered ? ' answered' : ''));
     const open = el('button', 'open');
     open.addEventListener('click', () => {
-      if (selected !== c.id) document.getElementById('d-reply-text').value = '';
+      replyText.value = drafts[c.id] || '';
       selected = c.id; replying = false; drawDrawer();
     });
     const top = el('span', 'top');
@@ -268,7 +272,8 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
     const canReply = c.reply && !c.answered;
     document.getElementById('d-replying').hidden = !(replying && canReply);
     const actions = document.getElementById('d-actions');
-    actions.hidden = c.answered || (replying && canReply) || (!c.quick.length && !c.reply);
+    // While the answers cannot be read, a card may already be answered, so it offers nothing to press.
+    actions.hidden = c.answered || (replying && canReply) || (!c.quick.length && !c.reply) || 'answers' in problems;
     // Rebuilt only when the buttons change, so a redraw never takes focus from one.
     const sig = selected + '\n' + JSON.stringify(c.quick) + c.reply;
     if (actions.dataset.sig !== sig) {
@@ -281,7 +286,7 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
       });
       if (c.reply) {
         const b = el('button', 'btn', 'Reply');
-        b.addEventListener('click', () => { replying = true; drawDrawer(); document.getElementById('d-reply-text').focus(); });
+        b.addEventListener('click', () => { replying = true; drawDrawer(); replyText.focus(); });
         actions.appendChild(b);
       }
     }
@@ -295,12 +300,17 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
     const prior = records.answers.find((d) => d.id === c.id);
     const doc = answerFor(c, tap, prior && prior.data, Date.now());
     if (!doc) return;
-    if (tap.reply) document.getElementById('d-reply-text').value = '';
     if (!tap.undo) closeDrawer();
-    db.doc('answers/' + c.id).set(doc).then(() => say('answer'), (e) => say('answer', 'Your answer to ' + c.ticket + ' was not saved: ' + (e && e.message || e)));
+    const ref = db.doc('answers/' + c.id), key = 'answer/' + c.id;
+    // Undo updates, which fails once the manager has taken the answer, where a set would
+    // write a new one and show the card as restored while the answer is on its way.
+    (tap.undo ? ref.update(doc) : ref.set(doc)).then(() => {
+      say(key);
+      if (tap.reply) { delete drafts[c.id]; if (selected === c.id) replyText.value = ''; }
+    }, (e) => say(key, (tap.undo ? 'Undo for ' : 'Your answer to ') + c.ticket + ' was not saved: ' + (e && e.message || e)));
   };
   document.getElementById('d-undo').addEventListener('click', () => answer({ undo: true }));
-  document.getElementById('d-send').addEventListener('click', () => answer({ said: document.getElementById('d-reply-text').value, reply: true }));
+  document.getElementById('d-send').addEventListener('click', () => answer({ said: replyText.value, reply: true }));
   document.getElementById('d-cancel').addEventListener('click', () => { replying = false; drawDrawer(); });
   veil.addEventListener('click', closeDrawer);
   document.getElementById('d-close').addEventListener('click', closeDrawer);
@@ -353,8 +363,8 @@ textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px so
   const timer = setTimeout(() => say('wait', 'No answer from the board\'s database after 10 seconds.'), 10000);
   const use = window.claude && window.claude.use;
   if (!use) { clearTimeout(timer); say('db', 'This view has no database access.'); }
-  else use('db').then((got_db) => {
-    db = got_db;
+  else use('db').then((handle) => {
+    db = handle;
     if (!db) { clearTimeout(timer); say('db', 'This view has no database access. Are you signed in?'); return; }
     // The manager removes a card and its answer in one write, which reaches the page as two
     // snapshots. Drawing after both keeps the card from flashing as an answer to a card that is gone.

@@ -194,7 +194,7 @@ What the user tapped or typed on a card, written only by the board page. A card 
 _Avoid_: decision, reply alone
 
 **Taken answer**:
-A board answer the manager has read and removed from its card, kept on the board until the worker has it or the user can see why not. One that answered no turn is kept after delivery, as `passed on`, so its card does not come back while what raised it still holds.
+A board answer the manager has read and removed from its card, or an answer to a card the user gave the manager in chat, kept on the board until the worker has it or the user can see why not. One that answered no turn is kept after delivery, as `passed on`, so its card does not come back while what raised it still holds.
 _Avoid_: pending answer, hand-off
 
 **Manager activity**:

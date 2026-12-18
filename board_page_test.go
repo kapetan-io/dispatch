@@ -261,9 +261,9 @@ func TestBoardPassesActivityMarkupThrough(t *testing.T) {
 	assert.Equal(t, "<a href=javascript:x>go</a>", a.Decision.Text)
 }
 
-// The tests below cover answering on the board. They decode the same view into their own
-// types, which add what a card and an activity entry show once the user can answer.
-// skills/manage/references/board-hand-check.md covers what they cannot: the page in a browser
+// The tests below cover answering on the board. Their types decode the parts of the view
+// that show an answer: a card's controls and grey state, and a taken answer's notice.
+// docs/board-hand-check.md covers what they cannot: the page in a browser
 // and the manager's writes to the artifact database.
 
 type answerView struct {
@@ -379,7 +379,7 @@ func TestBoardCardIsGreyWhileItsAnswerStands(t *testing.T) {
 		{"a quick answer", `[{id: "ENG-7-2026-11-14T06-40-00-123Z", data: {said: "Never", reply: false, withdrawn: false}}]`, "Never", true, 0},
 		{"a reply", `[{id: "ENG-7-2026-11-14T06-40-00-123Z", data: {said: "Only for 5xx", reply: true, withdrawn: false}}]`, "Replied: Only for 5xx", true, 0},
 		{"withdrawn by Undo", `[{id: "ENG-7-2026-11-14T06-40-00-123Z", data: {said: "Never", reply: false, withdrawn: true}}]`, "", false, 1},
-		{"an answer to another card", `[{id: "ENG-8-pr3", data: {said: "Never", withdrawn: true}}]`, "", false, 1},
+		{"an answer to another card", `[{id: "ENG-8-pr3", data: {said: "Never", withdrawn: false, kind: "review"}}]`, "", false, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			v := drawAnswers(t, `{cards: [`+answerableCard+`], answers: `+tt.answers+`}`)
@@ -558,4 +558,148 @@ func TestAnswerAfterUndoStandsAgain(t *testing.T) {
 	require.NotNil(t, a)
 	assert.Equal(t, "24 hours", a.Said)
 	assert.False(t, a.Withdrawn)
+}
+
+// tapAndDraw draws the board, writes what answerFor returns for each tap in turn to
+// answers/<id of the first card drawn>, as the page does, and draws the board again. answers
+// is what answers/ holds before the first tap, and taps is a JavaScript array.
+func tapAndDraw(t *testing.T, cards, answers, taps string) answerView {
+	t.Helper()
+	var v answerView
+	runBoard(t, `(function () {
+		var cards = `+cards+`, answers = `+answers+`;
+		`+taps+`.forEach(function (tap) {
+			var card = boardView({cards: cards, answers: answers}, 0).lanes.filter(function (l) { return l.cards.length; })[0].cards[0];
+			var prior = answers.filter(function (a) { return a.id === card.id; })[0];
+			var doc = answerFor(card, tap, prior ? prior.data : null, `+boardNowMillis()+`);
+			if (!doc) return;
+			answers = answers.filter(function (a) { return a.id !== card.id; }).concat([{id: card.id, data: doc}]);
+		});
+		return boardView({cards: cards, answers: answers}, `+boardNowMillis()+`);
+	})()`, &v)
+	return v
+}
+
+// What answerFor returns is what boardView reads back from answers/, so each tap is checked
+// by drawing the board from the document the tap wrote.
+func TestBoardCardFollowsWhatEachTapWrites(t *testing.T) {
+	for _, tt := range []struct {
+		name, taps, text string
+		answered         bool
+		open             int
+	}{
+		{"a quick answer", `[{said: "24 hours", reply: false}]`, "24 hours", true, 0},
+		{"a reply", `[{said: "Only for 5xx", reply: true}]`, "Replied: Only for 5xx", true, 0},
+		{"a reply with no words", `[{said: "  ", reply: true}]`, "", false, 1},
+		{"undo", `[{said: "24 hours", reply: false}, {undo: true}]`, "", false, 1},
+		{"undo then the other quick answer", `[{said: "24 hours", reply: false}, {undo: true}, {said: "Never", reply: false}]`, "Never", true, 0},
+		{"undo twice", `[{said: "24 hours", reply: false}, {undo: true}, {undo: true}]`, "", false, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := tapAndDraw(t, `[`+answerableCard+`]`, `[]`, tt.taps)
+			require.Len(t, v.Lanes[0].Cards, 1)
+			c := v.Lanes[0].Cards[0]
+			assert.Equal(t, tt.answered, c.Answered)
+			assert.Equal(t, tt.text, c.AnswerText)
+			assert.False(t, c.Gone)
+			assert.Equal(t, tt.open, v.Header.Open)
+		})
+	}
+}
+
+// Undo on an answer whose card is gone keeps every field the manager takes it from, and the
+// board then draws nothing for it.
+func TestUndoOnAnAnswerWhoseCardIsGoneWithdrawsIt(t *testing.T) {
+	const stored = `{said: "Never", reply: false, answeredAt: "2026-12-16T11:30:00.000Z", withdrawn: false,
+		recommendation: "Retry for 24 hours.", ticket: "ENG-7", title: "Retry for how long?", kind: "input", turn: "2026-11-14T06:40:00.123Z"}`
+	const answers = `[{id: "ENG-7-2026-11-14T06-40-00-123Z", data: ` + stored + `}]`
+
+	a := answerOn(t, `{answers: `+answers+`}`, `{undo: true}`, stored)
+	require.NotNil(t, a)
+	assert.Equal(t, boardAnswer{
+		Said: "Never", AnsweredAt: "2026-12-16T11:30:00.000Z", Withdrawn: true,
+		Recommendation: "Retry for 24 hours.", Ticket: "ENG-7", Title: "Retry for how long?", Kind: "input",
+		Turn: new("2026-11-14T06:40:00.123Z"),
+	}, *a)
+
+	v := tapAndDraw(t, `[]`, answers, `[{undo: true}]`)
+	for _, lane := range v.Lanes {
+		assert.Empty(t, lane.Cards)
+	}
+	assert.Equal(t, 0, v.Header.Open)
+}
+
+// A Review card stays after its Reply is taken. With the board answer deleted it is no longer
+// grey and offers Reply again, whatever became of the taken answer.
+func TestBoardReviewCardIsNotGreyOnceItsReplyIsTaken(t *testing.T) {
+	const review = `{id: "ENG-7-pr12", data: {kind: "review", urgency: "Normal", title: "Ready to merge", ticket: "ENG-7",
+		pr: {number: 12, url: "https://github.com/o/r/pull/12"}, quick: [], reply: true, since: "2026-12-16T11:00:00Z"}}`
+	const entry = `{id: "ENG-7", data: {head: "Waiting on you", ticket: "ENG-7", at: "2026-12-16T11:00:00Z"}}`
+	for _, tt := range []struct {
+		name, state, answers, text string
+		answered                   bool
+		open                       int
+		notices                    []boardNotice
+	}{
+		{"taken", "taken", `[]`, "", false, 1, []boardNotice{}},
+		{"sending", "sending", `[]`, "", false, 1, []boardNotice{}},
+		{"held", "held", `[]`, "", false, 1, []boardNotice{{Label: "Your answer is held", Said: "Replied: Fix the docs"}}},
+		{"may not have been sent", "may not have been sent", `[]`, "", false, 1,
+			[]boardNotice{{Label: "Your answer may not have been sent", Said: "Replied: Fix the docs"}}},
+		{"a second Reply while the first is held", "held",
+			`[{id: "ENG-7-pr12", data: {said: "And the changelog", reply: true, withdrawn: false}}]`, "Replied: And the changelog", true, 0,
+			[]boardNotice{{Label: "Your answer is held", Said: "Replied: Fix the docs"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := drawAnswers(t, `{cards: [`+review+`], answers: `+tt.answers+`, activity: [`+entry+`], taken: [`+
+				taken("ENG-7-pr12-2026-12-16T11-30-00Z", "ENG-7", tt.state, "Fix the docs", ago(30*time.Minute), `, reply: true, card: "ENG-7-pr12"`)+`]}`)
+
+			require.Len(t, v.Lanes[2].Cards, 1)
+			c := v.Lanes[2].Cards[0]
+			assert.Equal(t, "ENG-7-pr12", c.ID)
+			assert.Equal(t, tt.answered, c.Answered)
+			assert.Equal(t, tt.text, c.AnswerText)
+			assert.True(t, c.Reply)
+			assert.False(t, c.Gone)
+			assert.Equal(t, tt.open, v.Header.Open)
+			require.Len(t, v.Activity, 1)
+			assert.Equal(t, tt.notices, v.Activity[0].Notices)
+		})
+	}
+}
+
+func TestBoardSecurityCardWithNoQuickAnswersKeepsItsPRLinkAndReply(t *testing.T) {
+	var v struct {
+		Lanes []struct {
+			Cards []struct {
+				Body  string   `json:"body"`
+				PR    *boardPR `json:"pr"`
+				Quick []string `json:"quick"`
+				Reply bool     `json:"reply"`
+			} `json:"cards"`
+		} `json:"lanes"`
+	}
+	runBoard(t, `boardView({cards: [{id: "ENG-5-security", data: {kind: "security", urgency: "Urgent",
+		title: "CVE in a dependency", body: "Merge PR #31 yourself. The manager never merges.", ticket: "ENG-5",
+		pr: {number: 31, url: "https://github.com/o/r/pull/31"}, quick: [], reply: true}}]}, `+boardNowMillis()+`)`, &v)
+
+	require.Len(t, v.Lanes[0].Cards, 1)
+	c := v.Lanes[0].Cards[0]
+	assert.Equal(t, "Merge PR #31 yourself. The manager never merges.", c.Body)
+	assert.Equal(t, &boardPR{Label: "PR #31", URL: "https://github.com/o/r/pull/31"}, c.PR)
+	assert.Empty(t, c.Quick)
+	assert.True(t, c.Reply)
+}
+
+// board.js says an answer whose card is gone is drawn last in the lane its card was in, so it
+// never sits above a card that still waits on the user.
+func TestBoardDrawsAnAnswerWhoseCardIsGoneLastInItsLane(t *testing.T) {
+	v := drawAnswers(t, `{cards: [`+
+		card("low-new", "input", "Low", ago(time.Minute))+`,`+
+		card("urgent", "input", "Urgent", ago(time.Minute))+`], answers: [
+		{id: "gone", data: {said: "Never", withdrawn: false, answeredAt: "`+ago(time.Hour)+`", ticket: "ENG-9", title: "Retry?", kind: "input"}}]}`)
+
+	require.Len(t, v.Lanes[0].Cards, 3)
+	assert.Equal(t, []string{"urgent", "low-new", "gone"},
+		[]string{v.Lanes[0].Cards[0].ID, v.Lanes[0].Cards[1].ID, v.Lanes[0].Cards[2].ID})
 }

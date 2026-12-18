@@ -79,7 +79,7 @@ function boardView(records, now) {
       title: str(c.title), body: str(c.body), recommendation: str(c.recommendation),
       emoji: str(c.emoji), ticket: str(c.ticket), ticketUrl: https(c.ticketUrl),
       pr: prOf(c.pr), since: str(c.since), age: age(c.since, now), turn: str(c.turn),
-      quick: (Array.isArray(c.quick) ? c.quick : []).map(str).filter(Boolean).slice(0, 2),
+      quick: (Array.isArray(c.quick) ? c.quick : []).map(function (q) { return str(q).trim(); }).filter(Boolean).slice(0, 2),
       reply: c.reply === true,
       answered: !!answer, answerText: answer ? answerText(answer) : '', gone: false
     };
@@ -98,7 +98,7 @@ function boardView(records, now) {
     });
   });
   var byUrgency = function (a, b) {
-    var d = URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency];
+    var d = (a.gone ? 1 : 0) - (b.gone ? 1 : 0) || URGENCY_RANK[a.urgency] - URGENCY_RANK[b.urgency];
     if (d) return d;
     return (Date.parse(a.since) || 0) - (Date.parse(b.since) || 0);
   };

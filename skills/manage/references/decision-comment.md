@@ -1,6 +1,6 @@
 # The decision comment
 
-The manager posts one `## Decision` comment on the ticket that asked, per turn. Build and pr-respond match only the heading, the line under the heading and the `Turn:` line.
+The manager posts one `## Decision` comment on the ticket that asked, per turn. Build and pr-respond match only the heading, the line under the heading and the `Turn:` line, and whether `Settled by:` starts `the user`.
 
 ```
 Posted by a dispatch manage session.
@@ -26,7 +26,7 @@ Settled by: question arena
 
 ## When the user settled it
 
-An answer the user gave on a card, or in chat to a card, is posted in the same comment so the worker acts on it as a decision. The line under the heading starts `Follows the user's answer on the board:` or `Follows the user's answer in chat:`, `Settled by:` is `the user, on the board` or `the user, in chat`, and two sections replace the three above, both copied from the taken answer:
+An answer the user gave on a card, or in chat to a card, is posted in the same comment so the worker acts on it as a decision. The line under the heading starts `Follows the user's answer on the board:` or `Follows the user's answer in chat:`, `Settled by:` is `the user, on the board` or `the user, in chat`, and two sections replace the three above, both copied from the taken answer. Where the skill tells a worker a decision's Reasons, tell this one's "The user's answer".
 
 ```
 Posted by a dispatch manage session.
