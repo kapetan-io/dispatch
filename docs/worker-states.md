@@ -13,7 +13,7 @@ Each worker's workspace is labeled `<emoji> <ticket>` (under Rex its window, `<e
 | 🔀 | Whoever merges | In Review in a repo with `open_pr_as = "draft"`, the PR is ready, opened and its head is approved. Dispatch merges it when `auto_merge` is on. When it is off the label waits on you, and an idle worker sends one "approved and ready to merge" notification per head |
 | 🔍 | A session reviewing the PR | In Review, a session ran `dispatch review start` for the PR's current head under an hour ago, and the worker is idle or gone. Don't merge yet |
 | 💤 | You | The worker is idle with no background task running and nothing else pending. Open its window |
-| 🔴 | You | Needs Human, the worker is blocked on a question popup, or the worker ran `dispatch ask` and waits for your answer. Answer in its window |
+| 🔴 | You | Needs Human, the worker is blocked on a question popup, or the worker ran `dispatch ask` and waits for your answer. Answer in its window, or on the board when a manager put the question on a card |
 | ⏸️ | Nobody | A Todo child of an In Progress parent, which keeps its tree, with a workspace still open |
 
 💤 changes the label and tells the sessions following the ticket once each time it appears (the `notify-idle` rule, In Progress tickets only, `design` tickets included). It sends nothing to the worker and no reminder, and it goes back to 🟢 within seconds of you typing into the window. That depends on the multiplexer already reporting the worker as working when the hook fires. Otherwise 💤 stays until the next Notification or resync.
