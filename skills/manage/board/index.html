@@ -11,7 +11,7 @@
 body{margin:0;background:#0d1117;color:#e6edf3;font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;overflow-x:clip}
 a{color:#58a6ff;text-decoration:none}a:hover{text-decoration:underline}
 button{font-family:inherit;cursor:pointer}
-button:focus-visible,a:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
+button:focus-visible,a:focus-visible,textarea:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}
 .page{padding:32px 24px 64px;display:flex;flex-direction:column;gap:24px}
 header h1{margin:0;font-size:34px;font-weight:700;line-height:1.2}
 header p{margin:6px 0 0;font-size:18px;color:#9da7b3}
@@ -29,8 +29,16 @@ section{display:flex;flex-direction:column;gap:8px}
 .card.High{background:rgba(240,136,62,.13);border-color:rgba(240,136,62,.5)}
 .card.Low{background:#0d1117}
 .card.mgr{background:#0d1117;border-style:dashed}
+.card.done,.card.done.Urgent{background:#0d1117;border-color:#30363d;animation:rise .45s cubic-bezier(.2,.7,.2,1) backwards}
+.card.done .head{color:#9da7b3}.done .title,.done .desc{opacity:.55}
+.said{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:1px solid #30363d;font-size:14px;color:#9da7b3}
+.said::before{content:"✓";color:#7ee787;font-weight:700}
+.notice{display:flex;flex-direction:column;gap:2px;font-size:14px;line-height:1.5}
+.notice:not(:first-child){padding-top:6px;border-top:1px solid #30363d}
+.card .notice .head{color:#f0883e}.notice .why{color:#9da7b3}
 .card.seen{animation:none}.card.seen.Urgent{animation:alarm 2.4s ease-in-out infinite}
-.card.leave,.card.seen.Urgent.leave{animation:leave .3s ease-in forwards}
+.card.seen.done,.card.seen.done.Urgent{animation:dim .3s ease-out}
+.card.leave,.card.seen.Urgent.leave,.card.seen.done.leave{animation:leave .3s ease-in forwards}
 .card:hover,.card:focus-within{border-color:#58a6ff}
 .open{text-align:left;background:transparent;border:0;padding:12px 16px 8px;display:flex;flex-direction:column;gap:6px;color:inherit;font-size:inherit}
 .top{display:flex;align-items:center;gap:8px;min-height:28px}
@@ -54,12 +62,21 @@ aside .links{padding:0;font-size:14px}
 .body{margin:0;white-space:pre-wrap}
 .rec{background:#1c2230;border:1px solid #30363d;border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:4px}
 .rec .head{color:#7ee787}
+.btn{min-height:44px;padding:0 14px;border-radius:8px;font-size:14px;font-weight:500;border:1px solid #30363d;background:#1c2230;color:#e6edf3}
+.btn.primary{border-color:#58a6ff;background:#58a6ff;color:#0d1117;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.yours{gap:8px 16px;padding:16px;border:1px solid #30363d;border-radius:8px;background:#0d1117}
+.yours span{flex:1 1 240px}
+.replying{display:flex;flex-direction:column;gap:8px}
+.replying label{font-size:14px;font-weight:600;color:#9da7b3}
+textarea{font:inherit;font-size:14px;padding:8px;border-radius:8px;border:1px solid #30363d;background:#0b0f14;color:#e6edf3;resize:vertical}
 [hidden]{display:none!important}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
 @keyframes leave{to{opacity:0;transform:scale(.96)}}
 @keyframes alarm{50%{border-color:#ff7b72}}
 @keyframes slide{from{transform:translateX(40px);opacity:0}}
 @keyframes fade{from{opacity:0}}
+@keyframes dim{from{opacity:.4}}
 @keyframes beat{50%{opacity:.25;transform:scale(.7)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:600px){.page{padding:20px 16px 48px}header h1{font-size:28px}}
@@ -82,6 +99,13 @@ aside .links{padding:0;font-size:14px}
   <h2 id="d-title"></h2>
   <p class="body" id="d-body"></p>
   <div class="rec" id="d-rec"><span class="head">Recommendation</span><span id="d-rec-text"></span></div>
+  <div class="row yours" id="d-yours"><span id="d-said"></span><button class="btn" id="d-undo">Undo</button></div>
+  <div class="replying" id="d-replying">
+    <label for="d-reply-text">Your reply to the manager</label>
+    <textarea id="d-reply-text" rows="4"></textarea>
+    <div class="row"><button class="btn primary" id="d-send">Send reply</button><button class="btn" id="d-cancel">Cancel</button></div>
+  </div>
+  <div class="row" id="d-actions"></div>
 </aside>
 <script src="board.js"></script>
 <script>
@@ -105,11 +129,11 @@ aside .links{padding:0;font-size:14px}
     if (v.pr) box.appendChild(link(v.pr.label, v.pr.url));
   };
 
-  const records = { cards: [], activity: [], wake: null };
+  const records = { cards: [], answers: [], taken: [], activity: [], wake: null };
   const lanesEl = document.getElementById('lanes');
   const drawer = document.getElementById('drawer'), veil = document.getElementById('veil');
   const nodes = new Map();
-  let view = null, selected = null;
+  let view = null, selected = null, replying = false, db = null;
 
   const lane = (name, mgr) => {
     const s = el('section');
@@ -131,16 +155,20 @@ aside .links{padding:0;font-size:14px}
   const laneEls = { Answer: lane('Answer'), Accept: lane('Accept'), Review: lane('Review'), activity: lane('Manager activity', true) };
 
   const cardNode = (c) => {
-    const n = el('article', 'card ' + c.urgency);
+    const n = el('article', 'card ' + c.urgency + (c.answered ? ' done' : ''));
     const open = el('button', 'open');
-    open.addEventListener('click', () => { selected = c.id; drawDrawer(); });
+    open.addEventListener('click', () => {
+      if (selected !== c.id) document.getElementById('d-reply-text').value = '';
+      selected = c.id; replying = false; drawDrawer();
+    });
     const top = el('span', 'top');
     top.appendChild(el('span', 'head', c.head));
     if (c.emoji) top.appendChild(el('span', 'lamp', c.emoji));
     open.appendChild(top);
     open.appendChild(el('span', 'title', c.title));
     open.appendChild(el('span', 'desc', c.body));
-    open.setAttribute('aria-label', c.urgency + ', ' + c.ticket + ', ' + c.title);
+    if (c.answered) open.appendChild(el('span', 'said', c.answerText));
+    open.setAttribute('aria-label', (c.answered ? 'Answered, ' : c.urgency + ', ') + c.ticket + ', ' + c.title);
     n.appendChild(open);
     const l = el('div', 'links');
     links(l, c);
@@ -151,17 +179,31 @@ aside .links{padding:0;font-size:14px}
   const activityNode = (m) => {
     const n = el('article', 'card mgr');
     const box = el('div', 'open');
-    const top = el('span', 'top');
-    top.appendChild(el('span', 'head', m.head));
-    if (m.emoji) top.appendChild(el('span', 'lamp', m.emoji));
-    box.appendChild(top);
-    box.appendChild(el('span', 'text', m.text));
+    // An undelivered answer whose ticket has no entry is drawn with its notice alone.
+    if (m.head || m.emoji) {
+      const top = el('span', 'top');
+      top.appendChild(el('span', 'head', m.head));
+      if (m.emoji) top.appendChild(el('span', 'lamp', m.emoji));
+      box.appendChild(top);
+    }
+    if (m.text) box.appendChild(el('span', 'text', m.text));
     if (m.decision) {
       const d = el('span', 'text');
       d.appendChild(document.createTextNode('Decided '));
       d.appendChild(el('span', 'decided', m.decision.age));
       d.appendChild(document.createTextNode(': '));
       d.appendChild(link(m.decision.text, m.decision.url));
+      box.appendChild(d);
+    }
+    for (const t of m.notices) {
+      const d = el('span', 'notice');
+      d.appendChild(el('span', 'head', t.label));
+      d.appendChild(el('span', '', t.said));
+      if (t.reason || t.link) {
+        const why = el('span', 'why', t.reason);
+        if (t.link) { why.appendChild(document.createTextNode(' ')); why.appendChild(link('See the decision', t.link)); }
+        d.appendChild(why);
+      }
       box.appendChild(d);
     }
     n.appendChild(box);
@@ -186,7 +228,11 @@ aside .links{padding:0;font-size:14px}
       if (!node || node.dataset.sig !== sig) {
         const fresh = make(item);
         fresh.dataset.sig = sig;
-        if (node) { fresh.classList.add('seen'); node.replaceWith(fresh); }
+        if (node) {
+          const focused = node.contains(document.activeElement);
+          fresh.classList.add('seen'); node.replaceWith(fresh);
+          if (focused) fresh.querySelector('.open').focus();
+        }
         node = fresh;
         nodes.set(id, node);
       }
@@ -207,6 +253,8 @@ aside .links{padding:0;font-size:14px}
     drawer.hidden = veil.hidden = !c;
     if (!c) { selected = null; return; }
     drawer.className = c.urgency;
+    // An answer whose card is gone has no urgency of its own.
+    document.getElementById('d-urgency').hidden = c.gone;
     document.getElementById('d-urgency').textContent = c.urgency;
     document.getElementById('d-kind').textContent = c.kindLabel;
     document.getElementById('d-age').textContent = c.age;
@@ -215,8 +263,45 @@ aside .links{padding:0;font-size:14px}
     document.getElementById('d-body').textContent = c.body;
     document.getElementById('d-rec').hidden = !c.recommendation;
     document.getElementById('d-rec-text').textContent = c.recommendation;
+    document.getElementById('d-yours').hidden = !c.answered;
+    document.getElementById('d-said').textContent = 'You answered: ' + c.answerText;
+    const canReply = c.reply && !c.answered;
+    document.getElementById('d-replying').hidden = !(replying && canReply);
+    const actions = document.getElementById('d-actions');
+    actions.hidden = c.answered || (replying && canReply) || (!c.quick.length && !c.reply);
+    // Rebuilt only when the buttons change, so a redraw never takes focus from one.
+    const sig = selected + '\n' + JSON.stringify(c.quick) + c.reply;
+    if (actions.dataset.sig !== sig) {
+      actions.dataset.sig = sig;
+      actions.textContent = '';
+      c.quick.forEach((q, i) => {
+        const b = el('button', 'btn' + (i ? '' : ' primary'), q);
+        b.addEventListener('click', () => answer({ said: q, reply: false }));
+        actions.appendChild(b);
+      });
+      if (c.reply) {
+        const b = el('button', 'btn', 'Reply');
+        b.addEventListener('click', () => { replying = true; drawDrawer(); document.getElementById('d-reply-text').focus(); });
+        actions.appendChild(b);
+      }
+    }
   };
-  const closeDrawer = () => { selected = null; drawDrawer(); };
+  const closeDrawer = () => { selected = null; replying = false; drawDrawer(); };
+  // answer writes the user's tap, Reply or Undo to answers/<card id>, the only document the page
+  // writes. The card turns grey, or back, when the database reports the write to every open copy.
+  const answer = (tap) => {
+    const c = selected && view && view.lanes.flatMap((l) => l.cards).find((x) => x.id === selected);
+    if (!c || !db) return;
+    const prior = records.answers.find((d) => d.id === c.id);
+    const doc = answerFor(c, tap, prior && prior.data, Date.now());
+    if (!doc) return;
+    if (tap.reply) document.getElementById('d-reply-text').value = '';
+    if (!tap.undo) closeDrawer();
+    db.doc('answers/' + c.id).set(doc).then(() => say('answer'), (e) => say('answer', 'Your answer to ' + c.ticket + ' was not saved: ' + (e && e.message || e)));
+  };
+  document.getElementById('d-undo').addEventListener('click', () => answer({ undo: true }));
+  document.getElementById('d-send').addEventListener('click', () => answer({ said: document.getElementById('d-reply-text').value, reply: true }));
+  document.getElementById('d-cancel').addEventListener('click', () => { replying = false; drawDrawer(); });
   veil.addEventListener('click', closeDrawer);
   document.getElementById('d-close').addEventListener('click', closeDrawer);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
@@ -230,7 +315,7 @@ aside .links{padding:0;font-size:14px}
     t.hidden = !view.header.trouble;
     for (const l of view.lanes) {
       const e = laneEls[l.name];
-      e.count.textContent = l.cards.length;
+      e.count.textContent = l.cards.filter((c) => !c.answered).length;
       e.empty.hidden = l.cards.length > 0 || 'cards' in problems;
       place(l.name, e.list, l.cards, cardNode);
     }
@@ -254,25 +339,34 @@ aside .links{padding:0;font-size:14px}
     if (!loaded) return;
     try { draw(); say('draw'); } catch (e) { say('draw', 'Drawing the board failed: ' + e.message); }
   };
-  // Lanes and header mean something only once cards and the wake record have each
-  // answered or failed, so nothing is drawn until both have. The timer runs until all three have.
+  // Lanes and header mean something only once cards, answers and the wake record have each
+  // answered or failed, so nothing is drawn until all have: a card drawn before its answer would
+  // offer buttons the user already pressed. The timer runs until all five sources have.
   const settled = new Set();
   const got = (key) => {
     say(key); settled.add(key);
-    if (settled.has('cards') && settled.has('wake')) loaded = true;
-    if (settled.size === 3) { clearTimeout(timer); say('wait'); }
+    if (settled.has('cards') && settled.has('answers') && settled.has('wake')) loaded = true;
+    if (settled.size === 5) { clearTimeout(timer); say('wait'); }
   };
   const docs = (snap) => (snap.docs || []).map((d) => ({ id: d.id, data: d.data() || {} }));
 
   const timer = setTimeout(() => say('wait', 'No answer from the board\'s database after 10 seconds.'), 10000);
   const use = window.claude && window.claude.use;
   if (!use) { clearTimeout(timer); say('db', 'This view has no database access.'); }
-  else use('db').then((db) => {
+  else use('db').then((got_db) => {
+    db = got_db;
     if (!db) { clearTimeout(timer); say('db', 'This view has no database access. Are you signed in?'); return; }
-    const fail = (key, what) => (e) => { got(key); say(key, 'Reading ' + what + ' failed: ' + (e && e.message || e)); redraw(); };
-    db.collection('cards').onSnapshot((s) => { got('cards'); records.cards = docs(s); redraw(); }, fail('cards', 'the cards'));
-    db.collection('activity').onSnapshot((s) => { got('activity'); records.activity = docs(s); redraw(); }, fail('activity', 'the manager activity'));
-    db.doc('manager/wake').onSnapshot((s) => { got('wake'); records.wake = s.exists ? s.data() : null; redraw(); }, fail('wake', 'the wake record'));
+    // The manager removes a card and its answer in one write, which reaches the page as two
+    // snapshots. Drawing after both keeps the card from flashing as an answer to a card that is gone.
+    let pending = 0;
+    const soon = () => { clearTimeout(pending); pending = setTimeout(redraw, 50); };
+    const fail = (key, what) => (e) => { got(key); say(key, 'Reading ' + what + ' failed: ' + (e && e.message || e)); soon(); };
+    const list = (key, what) => db.collection(key).onSnapshot((s) => { got(key); records[key] = docs(s); soon(); }, fail(key, what));
+    list('cards', 'the cards');
+    list('answers', 'your answers');
+    list('taken', 'the answers the manager took');
+    list('activity', 'the manager activity');
+    db.doc('manager/wake').onSnapshot((s) => { got('wake'); records.wake = s.exists ? s.data() : null; soon(); }, fail('wake', 'the wake record'));
   }).catch((e) => { clearTimeout(timer); say('db', 'Opening the database failed: ' + (e && e.message || e)); });
   // Ages are measured from now, so redraw each minute to keep them true.
   setInterval(redraw, 60000);

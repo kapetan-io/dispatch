@@ -16,7 +16,7 @@ Run `dispatch watch` on every `ai` ticket that is In Progress, In Review or Need
 
 ## Report
 
-Everything that waits on the user goes on the board as a card, and every ticket you watch gets a Manager activity entry saying what it waits on and your latest decision on it, so the user finds what needs them without reading chat. At each wake and each event, find and read the board, do the work below, then write the board and end in chat, following `references/board.md`.
+Everything that waits on the user goes on the board as a card, and every ticket you watch gets a Manager activity entry saying what it waits on and your latest decision on it, so the user finds what needs them without reading chat. At each wake, each event and when the user says "check the board", find and read the board and pass on the answers the user gave on it, do the work below, then write the board and end in chat, following `references/board.md`.
 
 In chat, while picking up, the first line of every message is `Picking up: <the instruction>`. After each wake and each event you acted on, write one line for each decision you made with its reason and for each worker you told something and what, and nothing else when nothing changed. End with the board's one line.
 
@@ -38,7 +38,7 @@ A worker's question is named by the turn that asked it. `dispatch turn <ticket> 
 
 A `design` ticket stays the user's unless they directly ask you, naming it, to answer its worker. While picking up, answer a design ticket's worker like any other, but only on a ticket carrying `ai`, and send its approvals (Objective, contract sketch, finished design) to the arena as approvals; the rest of this paragraph is for a design you were asked about. Once asked, keep the design moving: state the ticket's intent in a sentence, and put a question to the user, with your recommendation, only when the design is drifting from the intent, the scope is growing past the ticket, or no principle `dispatch:principles` indexes settles a call that is costly to reverse.
 
-A turn that has a card is the user's: never restate it, send it to the arena or decide it.
+A turn that has a card or a taken answer is the user's: never restate it, send it to the arena or decide it.
 
 1. **Read the turn** on `worker asked a question`, `entered Needs Human`, `worker is idle` and each wake. Redirect `dispatch turn <ticket> --json` to `<dir>/<ticket>/turn.json` so the closing message, and the worker's lean in it, never enter your context before you decide. Read `at` with `jq -r .at`, then move the file into `<dir>/<ticket>/<at>/`. "In a turn": nothing to do. No worker, an unrecorded turn, no closing message, or `dispatch run` not running: a card. Then, for each `## Decision` on the ticket for an older turn that is not retitled, run `dispatch tell --turn <its at> "<the line under its heading and its Reasons>"` once more. "Already told" leaves it. "Moved past" or "no turn that ended at" retitles it `## Decision (not sent)`.
 2. **A `## Decision` with `Turn: <at>`, or `<dir>/<ticket>/<at>/decision.md`, already exists:** go to step 5.

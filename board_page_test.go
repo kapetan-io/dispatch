@@ -260,3 +260,302 @@ func TestBoardPassesActivityMarkupThrough(t *testing.T) {
 	require.NotNil(t, a.Decision)
 	assert.Equal(t, "<a href=javascript:x>go</a>", a.Decision.Text)
 }
+
+// The tests below cover answering on the board. They decode the same view into their own
+// types, which add what a card and an activity entry show once the user can answer.
+// skills/manage/references/board-hand-check.md covers what they cannot: the page in a browser
+// and the manager's writes to the artifact database.
+
+type answerView struct {
+	Header struct {
+		Open int `json:"open"`
+	} `json:"header"`
+	Lanes []struct {
+		Name  string         `json:"name"`
+		Cards []answeredCard `json:"cards"`
+	} `json:"lanes"`
+	Activity []struct {
+		ID      string        `json:"id"`
+		Ticket  string        `json:"ticket"`
+		Head    string        `json:"head"`
+		Notices []boardNotice `json:"notices"`
+	} `json:"activity"`
+}
+
+type answeredCard struct {
+	ID         string   `json:"id"`
+	Head       string   `json:"head"`
+	Title      string   `json:"title"`
+	Ticket     string   `json:"ticket"`
+	Quick      []string `json:"quick"`
+	Reply      bool     `json:"reply"`
+	Answered   bool     `json:"answered"`
+	AnswerText string   `json:"answerText"`
+	Gone       bool     `json:"gone"`
+}
+
+type boardNotice struct {
+	Label  string `json:"label"`
+	Said   string `json:"said"`
+	Reason string `json:"reason"`
+	Link   string `json:"link"`
+}
+
+// runBoard evaluates a JavaScript expression with board.js loaded and decodes its value into out.
+func runBoard(t *testing.T, expr string, out any) {
+	t.Helper()
+	src, err := os.ReadFile("skills/manage/board/board.js")
+	require.NoError(t, err)
+	vm := sobek.New()
+	_, err = vm.RunScript("board.js", string(src))
+	require.NoError(t, err)
+	v, err := vm.RunString("JSON.stringify(" + expr + ")")
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(v.String()), out))
+}
+
+func drawAnswers(t *testing.T, records string) answerView {
+	t.Helper()
+	var v answerView
+	runBoard(t, "boardView("+records+", "+boardNowMillis()+")", &v)
+	return v
+}
+
+func boardNowMillis() string {
+	b, _ := json.Marshal(boardNow.UnixMilli())
+	return string(b)
+}
+
+const answerableCard = `{id: "ENG-7-2026-11-14T06-40-00-123Z", data: {
+	kind: "input", urgency: "High", title: "Retry for how long?", body: "The worker asks.",
+	recommendation: "Retry for 24 hours.", quick: ["24 hours", "Never"], reply: true,
+	ticket: "ENG-7", ticketUrl: "https://linear.app/x/issue/ENG-7",
+	turn: "2026-11-14T06:40:00.123Z", since: "2026-12-16T11:00:00Z"}}`
+
+func TestBoardCardOffersItsQuickAnswersAndReply(t *testing.T) {
+	v := drawAnswers(t, `{cards: [`+answerableCard+`]}`)
+
+	c := v.Lanes[0].Cards[0]
+	assert.Equal(t, []string{"24 hours", "Never"}, c.Quick)
+	assert.True(t, c.Reply)
+	assert.False(t, c.Answered)
+	assert.Empty(t, c.AnswerText)
+}
+
+func TestBoardCardNeverOffersMoreThan2QuickAnswers(t *testing.T) {
+	v := drawAnswers(t, `{cards: [{id: "x", data: {kind: "input", quick: ["a", "", "b", "c"], reply: true}}]}`)
+	assert.Equal(t, []string{"a", "b"}, v.Lanes[0].Cards[0].Quick)
+}
+
+// A card for an unauthorized test change or a peer review is stored with no quick answers and
+// no Reply, and a security card whose step is a merge with Reply only.
+func TestBoardCardShowsOnlyTheControlsItsCardStores(t *testing.T) {
+	for _, tt := range []struct {
+		name, card string
+		quick      []string
+		reply      bool
+	}{
+		{"no controls", `{kind: "approval", quick: [], reply: false}`, []string{}, false},
+		{"controls never stored", `{kind: "input"}`, []string{}, false},
+		{"reply only", `{kind: "security", quick: [], reply: true}`, []string{}, true},
+		{"reply stored as text", `{kind: "input", quick: "Approve", reply: "false"}`, []string{}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := drawAnswers(t, `{cards: [{id: "x", data: `+tt.card+`}]}`)
+			c := v.Lanes[0].Cards[0]
+			assert.Equal(t, tt.quick, c.Quick)
+			assert.Equal(t, tt.reply, c.Reply)
+		})
+	}
+}
+
+func TestBoardCardIsGreyWhileItsAnswerStands(t *testing.T) {
+	for _, tt := range []struct {
+		name, answers, text string
+		answered            bool
+		open                int
+	}{
+		{"no answer", `[]`, "", false, 1},
+		{"a quick answer", `[{id: "ENG-7-2026-11-14T06-40-00-123Z", data: {said: "Never", reply: false, withdrawn: false}}]`, "Never", true, 0},
+		{"a reply", `[{id: "ENG-7-2026-11-14T06-40-00-123Z", data: {said: "Only for 5xx", reply: true, withdrawn: false}}]`, "Replied: Only for 5xx", true, 0},
+		{"withdrawn by Undo", `[{id: "ENG-7-2026-11-14T06-40-00-123Z", data: {said: "Never", reply: false, withdrawn: true}}]`, "", false, 1},
+		{"an answer to another card", `[{id: "ENG-8-pr3", data: {said: "Never", withdrawn: true}}]`, "", false, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := drawAnswers(t, `{cards: [`+answerableCard+`], answers: `+tt.answers+`}`)
+			require.Len(t, v.Lanes[0].Cards, 1)
+			c := v.Lanes[0].Cards[0]
+			assert.Equal(t, tt.answered, c.Answered)
+			assert.Equal(t, tt.text, c.AnswerText)
+			assert.False(t, c.Gone)
+			assert.Equal(t, tt.open, v.Header.Open)
+		})
+	}
+}
+
+// A card keeps its place when it turns grey, and a manager rewrite of a grey card leaves it grey.
+func TestBoardGreyCardKeepsItsPlaceAndSurvivesARewrite(t *testing.T) {
+	answers := `answers: [{id: "urgent", data: {said: "Yes", reply: false, withdrawn: false}}]`
+	v := drawAnswers(t, `{cards: [`+
+		card("normal", "input", "Normal", ago(time.Hour))+`,`+
+		card("urgent", "input", "Urgent", ago(time.Minute))+`], `+answers+`}`)
+	assert.Equal(t, "urgent", v.Lanes[0].Cards[0].ID)
+	assert.True(t, v.Lanes[0].Cards[0].Answered)
+	assert.Equal(t, 1, v.Header.Open)
+
+	rewritten := drawAnswers(t, `{cards: [{id: "urgent", data: {kind: "input", urgency: "Urgent", title: "New words"}}], `+answers+`}`)
+	got := rewritten.Lanes[0].Cards[0]
+	assert.Equal(t, "New words", got.Title)
+	assert.True(t, got.Answered)
+	assert.Equal(t, "Yes", got.AnswerText)
+}
+
+func TestBoardDrawsAnAnswerWhoseCardIsGone(t *testing.T) {
+	v := drawAnswers(t, `{cards: [`+card("q", "input", "Urgent", ago(time.Hour))+`], answers: [
+		{id: "ENG-9-pr4", data: {said: "Ship it", reply: true, answeredAt: "`+ago(time.Minute)+`", withdrawn: false,
+		  recommendation: "Merge.", ticket: "ENG-9", title: "Ready to merge", kind: "review"}},
+		{id: "ENG-3-start", data: {said: "Start it", withdrawn: true, ticket: "ENG-3", title: "Start ENG-3", kind: "recommendation"}}]}`)
+
+	require.Len(t, v.Lanes[2].Cards, 1)
+	assert.Equal(t, answeredCard{
+		ID: "ENG-9-pr4", Head: "Answer to a card that is gone", Title: "Ready to merge", Ticket: "ENG-9",
+		Quick: []string{}, Answered: true, AnswerText: "Replied: Ship it", Gone: true,
+	}, v.Lanes[2].Cards[0])
+	// A withdrawn answer with no card has nothing left to take back.
+	assert.Empty(t, v.Lanes[1].Cards)
+	assert.Equal(t, 1, v.Header.Open)
+}
+
+func taken(id, ticket, state, said, answeredAt, more string) string {
+	return `{id: "` + id + `", data: {state: "` + state + `", said: "` + said + `", ticket: "` + ticket +
+		`", answeredAt: "` + answeredAt + `"` + more + `}}`
+}
+
+func TestBoardShowsATakenAnswerThatDidNotReachItsWorker(t *testing.T) {
+	const entry = `activity: [{id: "ENG-7", data: {head: "Waiting on you", text: "x", ticket: "ENG-7", at: "2026-12-16T11:00:00Z"}}]`
+	for _, tt := range []struct {
+		name, state, more string
+		notices           []boardNotice
+	}{
+		{"taken", "taken", ``, []boardNotice{}},
+		{"sending", "sending", ``, []boardNotice{}},
+		{"passed on", "passed on", ``, []boardNotice{}},
+		{"an unknown state", "lost", ``, []boardNotice{}},
+		{"held", "held", `, reason: "ENG-7's worker is working; nothing sent"`,
+			[]boardNotice{{Label: "Your answer is held", Said: "Never", Reason: "ENG-7's worker is working; nothing sent"}}},
+		{"not sent", "not sent", `, reason: "this turn already has a decision", link: "https://linear.app/x/issue/ENG-7#comment-2"`,
+			[]boardNotice{{Label: "Your answer was not sent", Said: "Never", Reason: "this turn already has a decision", Link: "https://linear.app/x/issue/ENG-7#comment-2"}}},
+		{"not sent, link not https", "not sent", `, reason: "you answered in chat", link: "javascript:x"`,
+			[]boardNotice{{Label: "Your answer was not sent", Said: "Never", Reason: "you answered in chat"}}},
+		{"may not have been sent", "may not have been sent", ``,
+			[]boardNotice{{Label: "Your answer may not have been sent", Said: "Never"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := drawAnswers(t, `{`+entry+`, taken: [`+taken("t1", "ENG-7", tt.state, "Never", ago(time.Hour), tt.more)+`]}`)
+			require.Len(t, v.Activity, 1)
+			assert.Equal(t, "Waiting on you", v.Activity[0].Head)
+			assert.Equal(t, tt.notices, v.Activity[0].Notices)
+		})
+	}
+}
+
+func TestBoardShowsUndeliveredAnswersFirstAndOldestFirstWithinATicket(t *testing.T) {
+	v := drawAnswers(t, `{activity: [
+		{id: "ENG-1", data: {head: "Waiting on CI", ticket: "ENG-1", at: "`+ago(time.Minute)+`"}},
+		{id: "ENG-2", data: {head: "Waiting on you", ticket: "ENG-2", at: "`+ago(5*time.Hour)+`"}}],
+		taken: [`+
+		taken("b", "ENG-2", "held", "second", ago(time.Minute), ``)+`,`+
+		taken("a", "ENG-2", "held", "first", ago(time.Hour), `, reply: true`)+`]}`)
+
+	require.Len(t, v.Activity, 2)
+	assert.Equal(t, "ENG-2", v.Activity[0].ID)
+	assert.Equal(t, []boardNotice{
+		{Label: "Your answer is held", Said: "Replied: first"},
+		{Label: "Your answer is held", Said: "second"},
+	}, v.Activity[0].Notices)
+	assert.Equal(t, "ENG-1", v.Activity[1].ID)
+	assert.Empty(t, v.Activity[1].Notices)
+}
+
+// The manager deletes a closed ticket's activity entry. An answer it could not deliver is
+// still shown, under an entry of its own.
+func TestBoardShowsAnUndeliveredAnswerWhoseTicketHasNoActivityEntry(t *testing.T) {
+	v := drawAnswers(t, `{taken: [`+taken("t1", "ENG-4", "may not have been sent", "<b>Start it</b>", ago(time.Hour), ``)+`]}`)
+
+	require.Len(t, v.Activity, 1)
+	assert.Equal(t, "ENG-4", v.Activity[0].Ticket)
+	assert.Equal(t, []boardNotice{{Label: "Your answer may not have been sent", Said: "<b>Start it</b>"}}, v.Activity[0].Notices)
+}
+
+type boardAnswer struct {
+	Said           string  `json:"said"`
+	Reply          bool    `json:"reply"`
+	AnsweredAt     string  `json:"answeredAt"`
+	Withdrawn      bool    `json:"withdrawn"`
+	Recommendation string  `json:"recommendation"`
+	Ticket         string  `json:"ticket"`
+	Title          string  `json:"title"`
+	Kind           string  `json:"kind"`
+	Turn           *string `json:"turn"`
+}
+
+// answerOn draws the board from records, then builds the answer the page would write for a tap
+// on the first card of the first lane that has one.
+func answerOn(t *testing.T, records, tap, prior string) *boardAnswer {
+	t.Helper()
+	var a *boardAnswer
+	runBoard(t, `answerFor(boardView(`+records+`, 0).lanes.filter(function (l) { return l.cards.length; })[0].cards[0], `+
+		tap+`, `+prior+`, `+boardNowMillis()+`)`, &a)
+	return a
+}
+
+func TestAnswerCopiesTheCardAsTheUserSawIt(t *testing.T) {
+	a := answerOn(t, `{cards: [`+answerableCard+`]}`, `{said: "24 hours", reply: false}`, `null`)
+
+	require.NotNil(t, a)
+	assert.Equal(t, boardAnswer{
+		Said: "24 hours", AnsweredAt: "2026-12-16T12:00:00.000Z",
+		Recommendation: "Retry for 24 hours.", Ticket: "ENG-7", Title: "Retry for how long?", Kind: "input",
+		Turn: new("2026-11-14T06:40:00.123Z"),
+	}, *a)
+}
+
+func TestAnswerToACardThatAnswersNoTurnCarriesNoTurn(t *testing.T) {
+	a := answerOn(t, `{cards: [{id: "ENG-7-pr12", data: {kind: "review", title: "Ready", ticket: "ENG-7", reply: true}}]}`,
+		`{said: "  Fix the docs first.  ", reply: true}`, `null`)
+
+	require.NotNil(t, a)
+	assert.Equal(t, boardAnswer{
+		Said: "Fix the docs first.", Reply: true, AnsweredAt: "2026-12-16T12:00:00.000Z",
+		Ticket: "ENG-7", Title: "Ready", Kind: "review",
+	}, *a)
+}
+
+func TestAnswerWithNoWordsWritesNothing(t *testing.T) {
+	assert.Nil(t, answerOn(t, `{cards: [`+answerableCard+`]}`, `{said: "  \n ", reply: true}`, `null`))
+}
+
+// Undo is a write, not a delete, so the manager's taking write is refused after it.
+func TestUndoMarksTheStoredAnswerWithdrawn(t *testing.T) {
+	const stored = `{said: "Never", reply: false, answeredAt: "2026-12-16T11:30:00.000Z", withdrawn: false,
+		recommendation: "Retry for 24 hours.", ticket: "ENG-7", title: "Old title", kind: "input", turn: "2026-11-14T06:40:00.123Z"}`
+	a := answerOn(t, `{cards: [`+answerableCard+`]}`, `{undo: true}`, stored)
+
+	require.NotNil(t, a)
+	assert.Equal(t, boardAnswer{
+		Said: "Never", AnsweredAt: "2026-12-16T11:30:00.000Z", Withdrawn: true,
+		Recommendation: "Retry for 24 hours.", Ticket: "ENG-7", Title: "Old title", Kind: "input",
+		Turn: new("2026-11-14T06:40:00.123Z"),
+	}, *a)
+	assert.Nil(t, answerOn(t, `{cards: [`+answerableCard+`]}`, `{undo: true}`, `null`))
+}
+
+// After Undo the other quick answer replaces the withdrawn one.
+func TestAnswerAfterUndoStandsAgain(t *testing.T) {
+	a := answerOn(t, `{cards: [`+answerableCard+`], answers: [{id: "ENG-7-2026-11-14T06-40-00-123Z", data: {said: "Never", withdrawn: true}}]}`,
+		`{said: "24 hours", reply: false}`, `{said: "Never", withdrawn: true}`)
+
+	require.NotNil(t, a)
+	assert.Equal(t, "24 hours", a.Said)
+	assert.False(t, a.Withdrawn)
+}
