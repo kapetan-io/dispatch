@@ -65,7 +65,7 @@ A card about a turn the worker ended uses the turn's `at` as its subject and set
 | An open ticket labeled `security` | `security` | `security` | Urgent | yes, but Reply only and a body that says what the user does when the step is the user's alone, such as a merge | tell its worker, or start it or review its PR |
 | A question or approval you put to the user (an ADR question, an offer, a design ticket's question, one you could not decide) | `input` or `approval` | the turn | High | yes | tell the worker |
 | An arena that failed twice for one turn | `input` | the turn | High | yes | tell the worker |
-| A decision that never reached the worker | `input` | the turn | High | yes | tell the worker |
+| A decision that never reached the worker | `input` | the turn | High | no, the body says why it did not arrive and links the comment, since the turn already has a decision | |
 | A turn `dispatch turn` cannot print: no worker, no recorded turn, no closing message, or `dispatch run` not running | `input` | `unread-turn` | High | yes | tell the worker |
 | A worker stuck on a question popup | `input` | `popup` | High | yes | tell the worker |
 | An unauthorized test change | `approval` | `test-change` | High | no, answer on the PR | |
