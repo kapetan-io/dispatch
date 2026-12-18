@@ -19,8 +19,7 @@ type Card = {
   ticket: string; ticketUrl: string;
   pr?: { number: number; url: string };
   emoji?: string;             // the workspace emoji as last read
-  turn?: string;              // the turn's `at` exactly as `dispatch turn` printed it; left out
-                              // when the turn already has a decision, so the answer is told without `--turn`
+  turn?: string;              // the turn's `at` exactly as `dispatch turn` printed it
   since: string;              // RFC 3339, when it began waiting on the user (now if unknown); never moved later
 };
 
@@ -42,7 +41,7 @@ type BoardAnswer = {
 };
 
 // taken/<card id>-<answeredAt, its characters replaced as in a card's subject>
-//                            An answer you have taken from its card. The page shows
+//                            A board answer you have read, or an answer the user gave you in chat. The page shows
 //                            the last three states to the user, with `said` and `reason`.
 type TakenAnswer = BoardAnswer & {
   state: "taken" | "sending" | "passed on" | "held" | "not sent" | "may not have been sent";
@@ -59,7 +58,7 @@ A card's words come from your own read. When they would come from a worker's clo
 
 ## Kinds, subjects and urgency
 
-A card about a turn the worker ended uses the turn's `at` as its subject and sets `turn`, whatever its row, unless the turn already has a decision. A product, contract or security question goes only on such a card, because a build worker acts on those calls only from a `## Decision` comment. "No" controls means `quick: []` and `reply: false`, and the body says where the user acts. The test change and peer review rows have none because a board answer never authorizes a change to an existing test, and a peer review worker is never told to post. The last column is what you do when the user answers.
+A card about a turn the worker ended uses the turn's `at` as its subject and sets `turn`, whatever its row. A product, contract or security question goes only on such a card, because a build worker acts on those calls only from a `## Decision` comment. "No" controls means `quick: []` and `reply: false`, and the body says where the user acts. The test change and peer review rows have none because a board answer never authorizes a change to an existing test, and a peer review worker is never told to post. The last column is what you do when the user answers.
 
 | What waits on the user | Kind | Subject | Urgency | Controls | When the user answers |
 | -- | -- | -- | -- | -- | -- |
