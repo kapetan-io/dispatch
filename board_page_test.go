@@ -668,7 +668,7 @@ func TestBoardReviewCardIsNotGreyOnceItsReplyIsTaken(t *testing.T) {
 	}
 }
 
-func TestBoardSecurityCardWithNoQuickAnswersKeepsItsPRLinkAndReply(t *testing.T) {
+func TestBoardCardWithReplyOnlyKeepsItsPRLink(t *testing.T) {
 	var v struct {
 		Lanes []struct {
 			Cards []struct {
