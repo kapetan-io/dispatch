@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kapetan-io/dispatch/internal/environment"
 )
@@ -189,6 +190,35 @@ func Inspect(ctx context.Context, env environment.Environment, path string) (Wor
 		return Work{}, err
 	}
 	return Work{Unpushed: unpushed, TrackedChanges: strings.TrimSpace(status) != "", Detached: strings.TrimSpace(head) == "HEAD"}, nil
+}
+
+// startRefPrefix is where the launcher keeps the head of each PR it starts a ticket from.
+const startRefPrefix = "refs/remotes/origin/dispatch-start/"
+
+// RefreshStartPRs fetches each PR head the launcher started a ticket from again, into the same
+// remote-tracking ref. A reviewer that moves to the PR's later head by commit id leaves that head in no
+// ref, so Inspect counts it as unpushed. GitHub keeps refs/pull/<n>/head after a merge, a fork's PR
+// included, so a fetch puts the head where Inspect sees it. A PR that cannot be fetched is skipped,
+// which leaves its commits counted.
+func RefreshStartPRs(ctx context.Context, env environment.Environment, path string) {
+	refs, err := git(ctx, env, path, "for-each-ref", "--format=%(refname)", startRefPrefix)
+	if err != nil {
+		return
+	}
+	args := []string{"fetch", "--no-tags", "origin"}
+	for _, ref := range strings.Fields(refs) {
+		n := strings.TrimPrefix(ref, startRefPrefix)
+		if _, err := strconv.ParseUint(n, 10, 32); err == nil {
+			args = append(args, "+refs/pull/"+n+"/head:"+ref)
+		}
+	}
+	if len(args) == 3 {
+		return
+	}
+	// A stalled network must not hold a return, which is then refused as before.
+	ctx, done := context.WithTimeout(ctx, 30*time.Second)
+	defer done()
+	_, _ = git(ctx, env, path, args...)
 }
 
 // String describes the work, or is empty when there is none.

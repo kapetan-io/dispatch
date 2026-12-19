@@ -123,3 +123,53 @@ func TestAPeerReviewFinishesAndReturnsItsTreeWhenThePRMerges(t *testing.T) {
 	assert.Equal(t, "Done", p.statusOf("LOC-1"))
 	assert.Empty(t, p.reviewTreeHolder())
 }
+
+// pushNewHead moves PR 7's head on origin to a new commit that no branch holds, as a teammate's push to
+// a fork's branch does, and returns it.
+func (p *peerReview) pushNewHead(t *testing.T) string {
+	t.Helper()
+	hintGit(t, p.review, "switch", "-q", "--detach", p.head)
+	hintGit(t, p.review, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "teammate push")
+	head := revParse(t, p.review, "HEAD")
+	hintGit(t, p.review, "switch", "-q", "main")
+	hintGit(t, p.review, "push", "-q", "origin", "+"+head+":refs/pull/7/head")
+	return head
+}
+
+func TestAPeerReviewTreeAtALaterPRHeadIsReturnedWhenThePRMerges(t *testing.T) {
+	t.Parallel()
+	p := newPeerReview(t)
+	p.ticketOut("create", "local", "--repo", "dispatch-review", "--title", "Review acme/widgets#7", "--label", "review",
+		"--attr", "pr=acme/widgets#7", "--start-pr", "7", "--status", "In Review")
+	p.Tick()
+	require.Equal(t, "LOC-1", p.reviewTreeHolder())
+	// The worker reviews the PR's later head by commit id, and no remote-tracking ref holds it.
+	later := p.pushNewHead(t)
+	hintGit(t, p.tree, "fetch", "-q", "origin", "refs/pull/7/head")
+	hintGit(t, p.tree, "checkout", "-q", "--detach", later)
+
+	p.pull(`"state":"closed","draft":false,"merged":true`)
+	p.Tick()
+
+	assert.Equal(t, "Done", p.statusOf("LOC-1"))
+	assert.Empty(t, p.reviewTreeHolder())
+}
+
+func TestAPeerReviewTreeKeepsItsWorkersOwnCommitOnTopOfThePRHead(t *testing.T) {
+	t.Parallel()
+	p := newPeerReview(t)
+	p.ticketOut("create", "local", "--repo", "dispatch-review", "--title", "Review acme/widgets#7", "--label", "review",
+		"--attr", "pr=acme/widgets#7", "--start-pr", "7", "--status", "In Review")
+	p.Tick()
+	require.Equal(t, "LOC-1", p.reviewTreeHolder())
+	later := p.pushNewHead(t)
+	hintGit(t, p.tree, "fetch", "-q", "origin", "refs/pull/7/head")
+	hintGit(t, p.tree, "checkout", "-q", "--detach", later)
+	hintGit(t, p.tree, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "worker experiment")
+
+	p.pull(`"state":"closed","draft":false,"merged":true`)
+	res := p.Run("tick")
+
+	require.ErrorContains(t, res.Err, "1 commit on a detached HEAD that no remote has")
+	assert.Equal(t, "LOC-1", p.reviewTreeHolder())
+}

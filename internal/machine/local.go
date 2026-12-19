@@ -194,6 +194,13 @@ func (s localAs) Return(ctx context.Context, ref Ref, discard bool) (Returned, e
 	if err != nil {
 		return Returned{}, err
 	}
+	// A reviewer's checkout of a PR's later head is in no remote-tracking ref until the PR is fetched again.
+	if work.Detached && work.Unpushed > 0 {
+		treehouse.RefreshStartPRs(ctx, s.l.Env, path)
+		if work, err = treehouse.Inspect(ctx, s.l.Env, path); err != nil {
+			return Returned{}, err
+		}
+	}
 	// Commits on a branch survive a return, so only a detached HEAD puts them at risk.
 	var lost []string
 	if work.TrackedChanges && !discard {
