@@ -517,7 +517,7 @@ declare module "dispatch" {
       pool(repo: string | undefined): { returns: number };
       /** True when t holds a tree. Unknown when the pool of t's repo wasn't read. Not detected when t has no known repo. */
       leased(t: Ticket): boolean;
-      /** Queues returning the tree to its repo's pool. Dispatch deletes the untracked files first and refuses the return while the tree has uncommitted changes, unless discard is true, which drops them. The ticket's branch and its commits stay, but commits on a detached HEAD that no remote has keep the return refused. A nested repository inside the tree also keeps it refused. */
+      /** Queues returning the tree to its repo's pool. Dispatch deletes the untracked files first and refuses the return while the tree has uncommitted changes, unless discard is true, which drops them. The ticket's branch and its commits stay, but commits on a detached HEAD that no remote has keep the return refused, after dispatch fetches again the PR heads it started tickets from. A nested repository inside the tree also keeps it refused. */
       queueReturn(tree: Tree, o: { once: Once; discard?: boolean }): Action;
     };
     /** Reads of pull requests and the action that merges one. */
