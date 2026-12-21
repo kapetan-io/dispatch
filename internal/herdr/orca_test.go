@@ -43,8 +43,13 @@ type orcaStandIn struct {
 	Next  int                `json:"next"`
 	// Dialog is what a new terminal running Claude shows before Claude reports to Orca.
 	Dialog string `json:"dialog"`
-	// Truncated makes both lists answer as Orca does when it listed only part of them.
-	Truncated bool `json:"truncated"`
+	// TruncatedTerminals makes `terminal list` answer as Orca does when it listed only part of it.
+	TruncatedTerminals bool `json:"truncated_terminals"`
+	// TruncatedAgents cuts `agent list` short as Orca does on a host with many workspaces, which a
+	// list of one tree never is.
+	TruncatedAgents bool `json:"truncated_agents"`
+	// FailClose makes `terminal close` fail.
+	FailClose bool `json:"fail_close"`
 }
 
 type orcaStandInTerm struct {
@@ -202,9 +207,12 @@ func (s *orcaStandIn) serve(args []string) (any, error) {
 			}
 		}
 		layout := []any{map[string]any{"root": map[string]any{"type": "group", "tabs": tabs}}}
-		return map[string]any{"terminals": terms, "visualLayouts": layout, "truncated": s.Truncated}, nil
+		return map[string]any{"terminals": terms, "visualLayouts": layout, "truncated": s.TruncatedTerminals}, nil
 	case "agent list":
-		return map[string]any{"agents": s.agents(), "truncated": s.Truncated}, nil
+		if tree == "" {
+			return map[string]any{"agents": s.agents(""), "truncated": s.TruncatedAgents}, nil
+		}
+		return map[string]any{"agents": s.agents(tree), "truncated": false}, nil
 	case "terminal create":
 		t := s.add(tree, "", flags["--title"])
 		t.Command = flags["--command"]
@@ -251,6 +259,9 @@ func (s *orcaStandIn) serve(args []string) (any, error) {
 		}
 		return map[string]any{"terminal": map[string]any{"handle": t.Handle}}, nil
 	case "terminal close":
+		if s.FailClose {
+			return nil, orcaStandInError{"runtime_error", "close failed"}
+		}
 		// Without --tab only the terminal's own pane closes, and Orca drops a tab left with none.
 		_, whole := flags["--tab"]
 		s.Terms = slices.DeleteFunc(s.Terms, func(other *orcaStandInTerm) bool { return other == t || whole && other.Tab == t.Tab })
@@ -259,10 +270,10 @@ func (s *orcaStandIn) serve(args []string) (any, error) {
 	return nil, fmt.Errorf("the stand-in orca has no answer for %q", args)
 }
 
-func (s *orcaStandIn) agents() []map[string]any {
+func (s *orcaStandIn) agents(tree string) []map[string]any {
 	var out []map[string]any
 	for _, t := range s.Terms {
-		if t.Agent == nil || !t.Connected {
+		if t.Agent == nil || !t.Connected || tree != "" && t.Tree != tree {
 			continue
 		}
 		out = append(out, map[string]any{"orcaSessionId": t.Agent.Session, "kind": "terminal", "agent": "claude", "state": t.Agent.State, "paneKey": t.Tab + ":" + t.Leaf, "updatedAt": t.Agent.UpdatedAt})
@@ -715,7 +726,7 @@ func TestOrcaStartWorkerRefusesToActOnAPartialList(t *testing.T) {
 	tree := t.TempDir()
 	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
 	require.NoError(t, err)
-	r.edit(t, func(s *orcaStandIn) { s.Truncated = true })
+	r.edit(t, func(s *orcaStandIn) { s.TruncatedTerminals = true })
 
 	_, err = r.orca.StartWorker(context.Background(), r.worker(tree))
 
@@ -726,15 +737,56 @@ func TestOrcaStartWorkerRefusesToActOnAPartialList(t *testing.T) {
 	assert.Contains(t, held.Calls[len(held.Calls)-1], "--limit")
 }
 
-func TestOrcaReadRefusesAPartialAgentList(t *testing.T) {
+// Orca cuts its agent list short on a host with many workspaces and takes no limit, so Read asks
+// about each worker's tree instead.
+func TestOrcaReadAsksEachTreeWhenOrcaCutsTheAgentListShort(t *testing.T) {
 	r := newOrcaRig(t)
-	_, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
+	started, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
 	require.NoError(t, err)
-	r.edit(t, func(s *orcaStandIn) { s.Truncated = true })
+	r.edit(t, func(s *orcaStandIn) { s.TruncatedAgents = true })
 
-	_, err = r.orca.Read(context.Background())
+	snap, err := r.orca.Read(context.Background())
 
-	require.ErrorIs(t, err, herdr.ErrOrcaListIncomplete)
+	require.NoError(t, err)
+	require.Len(t, snap.Agents, 1)
+	assert.Equal(t, started.Pane, snap.Agents[0].PaneID)
+	assert.Equal(t, "idle", snap.Agents[0].Status)
+}
+
+func TestOrcaStartWorkerNamesTheTerminalItCouldNeitherRecordNorClose(t *testing.T) {
+	r := newOrcaRig(t)
+	// A records directory dispatch can read but not write fails the record after the create.
+	require.NoError(t, os.Mkdir(filepath.Join(r.stateDir, "orca-workers"), 0o555))
+	r.edit(t, func(s *orcaStandIn) { s.FailClose = true })
+
+	_, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
+
+	require.ErrorContains(t, err, "term_1")
+	require.ErrorContains(t, err, "no worker record")
+}
+
+// A resumed Claude repaints its conversation, which may quote a startup dialog, and its tree's
+// dialogs were answered at its first start, so the kickoff types without pressing anything.
+func TestOrcaKickoffTypesIntoAResumedClaudeWhoseConversationQuotesADialog(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) {
+		s.Terms = slices.DeleteFunc(s.Terms, func(t *orcaStandInTerm) bool { return t.Handle == first.Pane })
+	})
+	resumed, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	require.Contains(t, r.term(t, resumed.Pane).Command, "--resume")
+	r.edit(t, func(s *orcaStandIn) {
+		s.term(resumed.Pane).Screen = "> pick 2. Yes, I accept in the dialog\n❯ "
+	})
+
+	require.NoError(t, r.orca.Kickoff(context.Background(), resumed.Pane, "/dispatch:build ENG-1", r.program.Startup))
+
+	term := r.term(t, resumed.Pane)
+	assert.Empty(t, term.Presses)
+	assert.Equal(t, []string{"/dispatch:build ENG-1"}, term.Sends)
 }
 
 func TestOrcaCloseTabLeavesAPaneTheUserSplitIntoTheWorkersTab(t *testing.T) {

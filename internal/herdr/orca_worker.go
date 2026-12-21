@@ -27,9 +27,9 @@ func (o *Orca) StartWorker(ctx context.Context, w Worker) (Started, error) {
 		if err != nil {
 			return err
 		}
-		argv, session := program.StartArgv(), program.Session
+		argv, session, resumed := program.StartArgv(), program.Session, false
 		if resume, ok := program.ResumeArgv(previous); ok && !w.FreshLease {
-			argv, session = resume, previous
+			argv, session, resumed = resume, previous, true
 		}
 		command, err := o.command(w, exe, argv)
 		if err != nil {
@@ -43,17 +43,21 @@ func (o *Orca) StartWorker(ctx context.Context, w Worker) (Started, error) {
 			} `json:"terminal"`
 		}
 		// A launch cancelled while the create is in flight would leave a Claude with no record, so
-		// the create runs to its own end.
+		// the create runs to its own end once begun.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		createCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orcaCreateTimeout)
 		defer cancel()
 		if err := o.call(createCtx, &made, "terminal", "create", "--worktree", "path:"+w.Dir, "--title", w.Label, "--command", command); err != nil {
 			return err
 		}
 		t := made.Terminal
-		if err := o.keepWorker(t.Handle, orcaWorker{Tree: w.Dir, Session: session, PaneKey: t.PaneKey, Tab: t.TabID}); err != nil {
-			// A terminal with no record is no worker of dispatch's, so it must not outlive the failure.
-			if err := o.closeTerminal(context.WithoutCancel(ctx), t.Handle); err != nil {
-				o.record("unrecorded-close-failed", err.Error())
+		if err := o.keepWorker(t.Handle, orcaWorker{Tree: w.Dir, Session: session, PaneKey: t.PaneKey, Tab: t.TabID, Resumed: resumed}); err != nil {
+			// A terminal with no record is no worker of dispatch's, so it must not outlive the failure,
+			// and a close that fails too leaves a Claude running that the error has to name.
+			if closeErr := o.closeTerminal(context.WithoutCancel(ctx), t.Handle); closeErr != nil {
+				return errors.Join(err, fmt.Errorf("while closing Orca terminal %s, which runs on with no worker record: %w", t.Handle, closeErr))
 			}
 			return err
 		}
@@ -87,7 +91,7 @@ func (o *Orca) clearTree(ctx context.Context, tree string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	agents, err := o.agents(ctx)
+	agents, err := o.agents(ctx, tree)
 	if err != nil {
 		return "", err
 	}
@@ -176,7 +180,7 @@ func (o *Orca) Kickoff(ctx context.Context, pane, text string, startup Startup) 
 	if !ok {
 		return ErrKickoffUnconfirmed
 	}
-	return o.workLog.kickoff(ctx, orcaKickoff{o: o, pane: pane, key: w.PaneKey, startup: startup}, text, startup)
+	return o.workLog.kickoff(ctx, orcaKickoff{o: o, pane: pane, key: w.PaneKey, tree: w.Tree, resumed: w.Resumed, startup: startup}, text, startup)
 }
 
 // orcaKickoff gives the kickoff driver Orca's four operations on one terminal. Its send never answers
@@ -185,6 +189,8 @@ type orcaKickoff struct {
 	o       *Orca
 	pane    string
 	key     string
+	tree    string
+	resumed bool
 	startup Startup
 }
 
@@ -206,7 +212,7 @@ func (k orcaKickoff) read(ctx context.Context) (observed, error) {
 	// The terminal runs nothing but the program, so a live one is the agent even before Orca lists
 	// it: Orca learns of Claude from its hooks, which may not run while a startup dialog shows.
 	seen := observed{Alive: true, Agent: true, Status: "unknown"}
-	agents, err := k.o.agents(ctx)
+	agents, err := k.o.agents(ctx, k.tree)
 	if err != nil {
 		return observed{}, err
 	}
@@ -214,8 +220,10 @@ func (k orcaKickoff) read(ctx context.Context) (observed, error) {
 		seen.Status, seen.Turn = a.status(), a.UpdatedAt
 	}
 	// Orca reads Claude's SessionStart hook as done, and Claude may report it before a startup
-	// dialog closes, so a dialog on the screen wins over idle.
-	if seen.Status == "idle" && k.dialogShown(ctx) {
+	// dialog closes, so a dialog on the screen wins over idle. Only on a fresh start: a resumed
+	// Claude repaints its conversation, which may quote a dialog, and its tree's dialogs were
+	// answered at its first start.
+	if seen.Status == "idle" && !k.resumed && k.dialogShown(ctx) {
 		seen.Status = "unknown"
 	}
 	return seen, nil

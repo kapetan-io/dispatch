@@ -22,6 +22,8 @@ type orcaWorker struct {
 	PaneKey string `json:"pane_key"`
 	// Tab is Orca's id of the terminal's tab.
 	Tab string `json:"tab"`
+	// Resumed is true when the worker was started on the session of an earlier one.
+	Resumed bool `json:"resumed,omitempty"`
 }
 
 // orcaHandle is the shape of a handle a record may be named for. A hook reads the handle from its

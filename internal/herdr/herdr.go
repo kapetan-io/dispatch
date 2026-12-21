@@ -92,7 +92,8 @@ type Multiplexer interface {
 	// which ends any worker running there. Core also closes the space in the app window when
 	// no terminal is left in it.
 	CloseWorkspace(ctx context.Context, id string) error
-	// CloseTab closes a tab and removes its panes and agents.
+	// CloseTab closes a tab and removes its panes and agents. Orca closes only the worker's own
+	// terminal, so a pane the user split into the tab stays, and so does the tab with it.
 	CloseTab(ctx context.Context, id string) error
 	// OpenWorkspace returns the workspace showing the checkout, opening one
 	// nested under the repo when none shows it yet. Core opens nothing: it derives the id,
@@ -103,7 +104,8 @@ type Multiplexer interface {
 	// worker's program, answering nothing yet. The workspace's agent-less tabs are
 	// closed. A failure after the tab came up still returns its pane, so the
 	// caller can tell a missing tab from a program that would not start. Orca returns no pane when
-	// it can't record the terminal as a worker's, since it closes that terminal. It fails with
+	// it can't record the terminal as a worker's, since it closes that terminal; its error names
+	// the terminal when that close fails too. It fails with
 	// ErrSessionRunning, starting nothing, when a session already runs on the tree, and with
 	// *TerminalWithoutAgent when a terminal dispatch started for the tree runs no Claude.
 	StartWorker(ctx context.Context, w Worker) (Started, error)

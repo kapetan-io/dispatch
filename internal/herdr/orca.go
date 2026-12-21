@@ -187,13 +187,19 @@ func tabTitles(node any, titles map[string]string) {
 	}
 }
 
-// agents lists every agent Orca reports, by pane key, keeping only the kinds dispatch runs.
-func (o *Orca) agents(ctx context.Context) (map[string]orcaAgent, error) {
+// agents lists the agents Orca reports in tree, or in every tree when tree is "", by pane key,
+// keeping only the kinds dispatch runs. Orca cuts the full list short on a host with many
+// workspaces and has no limit to lift, so a question about one tree asks about that tree alone.
+func (o *Orca) agents(ctx context.Context, tree string) (map[string]orcaAgent, error) {
 	var list struct {
 		Agents    []orcaAgent `json:"agents"`
 		Truncated bool        `json:"truncated"`
 	}
-	if err := o.call(ctx, &list, "agent", "list"); err != nil {
+	args := []string{"agent", "list"}
+	if tree != "" {
+		args = append(args, "--worktree", "path:"+tree)
+	}
+	if err := o.call(ctx, &list, args...); err != nil {
 		return nil, err
 	}
 	if list.Truncated {
@@ -204,6 +210,24 @@ func (o *Orca) agents(ctx context.Context) (map[string]orcaAgent, error) {
 		if slices.Contains(o.kinds, a.Agent) && a.PaneKey != "" {
 			out[a.PaneKey] = a
 		}
+	}
+	return out, nil
+}
+
+// agentsByTree asks Orca for the agents of each tree a worker record names, one call per tree.
+func (o *Orca) agentsByTree(ctx context.Context, records map[string]orcaWorker) (map[string]orcaAgent, error) {
+	out := map[string]orcaAgent{}
+	asked := map[string]bool{}
+	for _, w := range records {
+		if asked[w.Tree] {
+			continue
+		}
+		asked[w.Tree] = true
+		agents, err := o.agents(ctx, w.Tree)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, agents)
 	}
 	return out, nil
 }
@@ -233,7 +257,10 @@ func (o *Orca) Read(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	agents, err := o.agents(ctx)
+	agents, err := o.agents(ctx, "")
+	if errors.Is(err, ErrOrcaListIncomplete) {
+		agents, err = o.agentsByTree(ctx, records)
+	}
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -273,7 +300,7 @@ func (o *Orca) AgentAt(ctx context.Context, pane string) (Agent, bool, error) {
 	if !ok {
 		return Agent{}, false, nil
 	}
-	agents, err := o.agents(ctx)
+	agents, err := o.agents(ctx, w.Tree)
 	if err != nil {
 		return Agent{}, false, err
 	}
@@ -380,7 +407,7 @@ func (o *Orca) CloseTab(ctx context.Context, id string) error {
 	})
 }
 
-// closeWorkers closes the tab of each worker terminal that matches and forgets its record. A
+// closeWorkers closes each worker terminal that matches and forgets its record. A
 // terminal already gone counts as closed. It reports whether any record matched.
 func (o *Orca) closeWorkers(ctx context.Context, match func(orcaWorker) bool) (bool, error) {
 	records, err := o.workers()
