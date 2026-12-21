@@ -214,15 +214,16 @@ func (o *Orca) agents(ctx context.Context, tree string) (map[string]orcaAgent, e
 	return out, nil
 }
 
-// agentsByTree asks Orca for the agents of each tree a worker record names, one call per tree.
-func (o *Orca) agentsByTree(ctx context.Context, records map[string]orcaWorker) (map[string]orcaAgent, error) {
+// agentsByTree asks Orca for the agents of each tree where a worker's terminal still runs, one call
+// per tree. A record whose terminal is gone has no agent to find, and its tree may be gone too.
+func (o *Orca) agentsByTree(ctx context.Context, records map[string]orcaWorker, terminals map[string]orcaTerminal) (map[string]orcaAgent, error) {
 	out := map[string]orcaAgent{}
 	asked := map[string]bool{}
-	for _, w := range records {
-		if asked[w.Tree] {
+	for handle, w := range records {
+		if t, listed := terminals[handle]; !listed || !t.Connected || asked[treekey.Of(w.Tree)] {
 			continue
 		}
-		asked[w.Tree] = true
+		asked[treekey.Of(w.Tree)] = true
 		agents, err := o.agents(ctx, w.Tree)
 		if err != nil {
 			return nil, err
@@ -259,7 +260,7 @@ func (o *Orca) Read(ctx context.Context) (Snapshot, error) {
 	}
 	agents, err := o.agents(ctx, "")
 	if errors.Is(err, ErrOrcaListIncomplete) {
-		agents, err = o.agentsByTree(ctx, records)
+		agents, err = o.agentsByTree(ctx, records, terminals)
 	}
 	if err != nil {
 		return Snapshot{}, err

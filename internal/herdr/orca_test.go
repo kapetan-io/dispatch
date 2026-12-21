@@ -821,3 +821,24 @@ func TestOrcaKickoffAnswersADialogOrcaAlreadyListsAsIdle(t *testing.T) {
 	assert.Equal(t, "\x1b[B\r", term.Presses[0])
 	assert.Equal(t, []string{"/dispatch:build ENG-1"}, term.Sends)
 }
+
+// Orca cuts its agent list short on a host with many workspaces, so a launch, a hook's lookup and a
+// kickoff each ask about their own tree.
+func TestOrcaWorksOnAHostWhoseAgentListOrcaCutsShort(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	started, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.TruncatedAgents = true })
+
+	agent, ok, err := r.orca.AgentAt(context.Background(), started.Pane)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "idle", agent.Status)
+
+	require.NoError(t, r.orca.Kickoff(context.Background(), started.Pane, "/dispatch:build ENG-1", r.program.Startup))
+	assert.Equal(t, []string{"/dispatch:build ENG-1"}, r.term(t, started.Pane).Sends)
+
+	_, err = r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.ErrorIs(t, err, herdr.ErrSessionRunning)
+}
