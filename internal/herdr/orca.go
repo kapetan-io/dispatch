@@ -339,10 +339,11 @@ func (o *Orca) withStructure(ctx context.Context, fn func() error) error {
 	return fn()
 }
 
-// RenameWorkspace sets the display name Orca shows for the tree. A tree no worker record names, or
-// whose records can't be read, keeps its name, so a worktree the user opened in Orca is never relabeled.
+// RenameWorkspace sets the display name Orca shows for the tree. A tree no worker of dispatch's
+// still holds, or whose records or terminals can't be read in full, keeps its name, so a worktree
+// the user opened in Orca is never relabeled.
 func (o *Orca) RenameWorkspace(ctx context.Context, id, label string) error {
-	if !o.holds(id) {
+	if !o.holds(ctx, id) {
 		return nil
 	}
 	err := o.call(ctx, nil, "worktree", "set", "--worktree", "path:"+id, "--display-name", label)
@@ -352,14 +353,30 @@ func (o *Orca) RenameWorkspace(ctx context.Context, id, label string) error {
 	return err
 }
 
-// holds reports whether a worker record names tree, compared as treekey.Of does.
-func (o *Orca) holds(tree string) bool {
+// holds reports whether a worker of dispatch's holds tree, compared as treekey.Of does: a record
+// names the tree, and Orca lists its terminal, or the pane Orca restored it to after a reboot. A
+// record whose pane is gone, as a design worker leaves when it closes its own terminal, holds
+// nothing.
+func (o *Orca) holds(ctx context.Context, tree string) bool {
 	records, err := o.workers()
 	if err != nil {
 		return false
 	}
-	for _, w := range records {
-		if treekey.Of(w.Tree) == treekey.Of(tree) {
+	var terminals map[string]orcaTerminal
+	panes := map[string]bool{}
+	for handle, w := range records {
+		if treekey.Of(w.Tree) != treekey.Of(tree) {
+			continue
+		}
+		if terminals == nil {
+			if terminals, _, err = o.terminals(ctx); err != nil {
+				return false
+			}
+			for _, t := range terminals {
+				panes[t.paneKey()] = true
+			}
+		}
+		if _, listed := terminals[handle]; listed || panes[w.PaneKey] {
 			return true
 		}
 	}

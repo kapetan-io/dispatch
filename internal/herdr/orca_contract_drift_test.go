@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -27,6 +28,21 @@ import (
 
 // appOrca is where the Orca app installs its command, the same path the adapter falls back to.
 const appOrca = "/Applications/Orca.app/Contents/Resources/bin/orca"
+
+// stopOrcaOn stops every process that runs on the Orca user data at data: the app first, so it
+// starts no daemon again, then the daemon and its terminal host.
+func stopOrcaOn(data string) {
+	name := filepath.Base(data)
+	_ = exec.Command("pkill", "-f", "--user-data-dir=.*"+name).Run()
+	for range 20 {
+		time.Sleep(250 * time.Millisecond)
+		_ = exec.Command("pkill", "-f", name).Run()
+		if exec.Command("pgrep", "-f", name).Run() != nil {
+			return
+		}
+	}
+	fmt.Fprintf(os.Stderr, "the scratch Orca on %s still runs: pkill -f %s\n", data, name)
+}
 
 // scratchOrca is a headless Orca on its own user data, so nothing the run registers reaches the
 // user's Orca, which can't remove a registered repo.
@@ -101,8 +117,13 @@ func startScratchOrca(t *testing.T) *scratchOrca {
 			return
 		}
 		orcaShared = &scratchOrca{bin: bin, env: env}
-		// The process outlives every test in the package and ends with it.
-		go func() { _ = cmd.Wait(); _ = os.RemoveAll(data) }()
+		// The scratch Orca serves every test in the package. Its app process and the terminal daemon
+		// it starts outlive the orca command, and the daemon outlives the app by design, so each is
+		// stopped by its scratch user data, which no other process names.
+		afterTests = append(afterTests, func() {
+			stopOrcaOn(data)
+			_ = os.RemoveAll(data)
+		})
 	})
 	if orcaErr != "" {
 		t.Fatal(orcaErr)

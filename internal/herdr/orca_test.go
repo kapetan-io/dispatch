@@ -50,6 +50,8 @@ type orcaStandIn struct {
 	TruncatedAgents bool `json:"truncated_agents"`
 	// FailClose makes `terminal close` fail.
 	FailClose bool `json:"fail_close"`
+	// FailCreate makes `terminal create` fail.
+	FailCreate bool `json:"fail_create"`
 }
 
 type orcaStandInTerm struct {
@@ -90,6 +92,15 @@ func (s *orcaStandIn) add(tree, tab, title string) *orcaStandInTerm {
 	t := &orcaStandInTerm{Handle: fmt.Sprintf("term_%d", s.Next), Tab: tab, Leaf: fmt.Sprintf("leaf-%d", s.Next), Tree: tree, Title: title, Connected: true}
 	s.Terms = append(s.Terms, t)
 	return t
+}
+
+// reboot does to the terminal what a machine restart does to Orca's: its program is gone, and Orca
+// restores its pane, with the same tab and pane ids, under a new handle. It returns the new handle.
+func (s *orcaStandIn) reboot(handle string) string {
+	t := s.term(handle)
+	s.Next++
+	t.Handle, t.Connected, t.Agent, t.Screen = fmt.Sprintf("term_%d", s.Next), false, nil, ""
+	return t.Handle
 }
 
 type orcaStandInError struct{ code, message string }
@@ -214,6 +225,9 @@ func (s *orcaStandIn) serve(args []string) (any, error) {
 		}
 		return map[string]any{"agents": s.agents(tree), "truncated": false}, nil
 	case "terminal create":
+		if s.FailCreate {
+			return nil, orcaStandInError{"runtime_error", "create failed"}
+		}
 		t := s.add(tree, "", flags["--title"])
 		t.Command = flags["--command"]
 		if strings.Contains(t.Command, "claude") {
@@ -454,8 +468,8 @@ func TestOrcaStartWorkerResumesTheSessionOfATerminalOrcaLost(t *testing.T) {
 	tree := t.TempDir()
 	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
 	require.NoError(t, err)
-	// An Orca restart or the user closing the tab leaves Orca listing no such terminal.
-	r.edit(t, func(s *orcaStandIn) { s.Terms = nil })
+	var restored string
+	r.edit(t, func(s *orcaStandIn) { restored = s.reboot(first.Pane) })
 	w := r.worker(tree)
 	w.Program.Session = "ffffffff-0000-4000-8000-000000000000"
 
@@ -465,14 +479,32 @@ func TestOrcaStartWorkerResumesTheSessionOfATerminalOrcaLost(t *testing.T) {
 	assert.NotEqual(t, first.Pane, started.Pane)
 	assert.Equal(t, orcaSession, started.Session)
 	assert.Contains(t, r.term(t, started.Pane).Command, "'--resume' '"+orcaSession+"'")
+	assert.Nil(t, r.held(t).term(restored))
 }
 
-func TestOrcaStartWorkerStartsAFreshSessionOnAFreshLease(t *testing.T) {
+// A tab the user closed leaves no pane behind, and its worker starts fresh, as under Rex.
+func TestOrcaStartWorkerStartsAFreshSessionAfterTheUserClosedTheWorkersTab(t *testing.T) {
 	r := newOrcaRig(t)
 	tree := t.TempDir()
 	_, err := r.orca.StartWorker(context.Background(), r.worker(tree))
 	require.NoError(t, err)
 	r.edit(t, func(s *orcaStandIn) { s.Terms = nil })
+	w := r.worker(tree)
+	w.Program.Session = "ffffffff-0000-4000-8000-000000000000"
+
+	started, err := r.orca.StartWorker(context.Background(), w)
+
+	require.NoError(t, err)
+	assert.Equal(t, w.Program.Session, started.Session)
+	assert.NotContains(t, r.term(t, started.Pane).Command, "--resume")
+}
+
+func TestOrcaStartWorkerStartsAFreshSessionOnAFreshLease(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.reboot(first.Pane) })
 	w := r.worker(tree)
 	w.Program.Session = "ffffffff-0000-4000-8000-000000000000"
 	w.FreshLease = true
@@ -614,6 +646,36 @@ func TestOrcaLeavesATreeNoWorkerHoldsUnnamed(t *testing.T) {
 	require.NoError(t, r.orca.RenameWorkspace(context.Background(), t.TempDir(), "🔴 ENG-1"))
 
 	assert.Empty(t, r.held(t).Names)
+}
+
+// A design worker closes its own terminal at hand-off and leaves its record, and the tree, which the
+// user may open in Orca next, is no longer dispatch's to name.
+func TestOrcaLeavesATreeUnnamedOnceItsWorkerClosedItsOwnTerminal(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	started, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) {
+		s.Terms = slices.DeleteFunc(s.Terms, func(t *orcaStandInTerm) bool { return t.Handle == started.Pane })
+	})
+
+	require.NoError(t, r.orca.RenameWorkspace(context.Background(), tree, "🔴 ENG-1"))
+
+	assert.Empty(t, r.held(t).Names)
+}
+
+// After a reboot Orca restores the worker's pane under a new handle, and the tree is still the
+// worker's, which the next start resumes.
+func TestOrcaNamesATreeWhoseWorkerPaneOrcaRestoredAfterAReboot(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	started, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.reboot(started.Pane) })
+
+	require.NoError(t, r.orca.RenameWorkspace(context.Background(), tree, "🔴 ENG-1"))
+
+	assert.Equal(t, "🔴 ENG-1", r.held(t).Names[tree])
 }
 
 func TestOrcaCloseWorkspaceClosesItsWorkersAndClearsTheTreeName(t *testing.T) {
@@ -773,7 +835,7 @@ func TestOrcaKickoffTypesIntoAResumedClaudeWhoseConversationQuotesADialog(t *tes
 	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
 	require.NoError(t, err)
 	r.edit(t, func(s *orcaStandIn) {
-		s.Terms = slices.DeleteFunc(s.Terms, func(t *orcaStandInTerm) bool { return t.Handle == first.Pane })
+		s.reboot(first.Pane)
 	})
 	resumed, err := r.orca.StartWorker(context.Background(), r.worker(tree))
 	require.NoError(t, err)
@@ -841,4 +903,26 @@ func TestOrcaWorksOnAHostWhoseAgentListOrcaCutsShort(t *testing.T) {
 
 	_, err = r.orca.StartWorker(context.Background(), r.worker(tree))
 	require.ErrorIs(t, err, herdr.ErrSessionRunning)
+}
+
+// The record of a terminal Orca lost is the only copy of its session, so a start that fails keeps it
+// for the next try to resume.
+func TestOrcaStartWorkerKeepsTheLostSessionWhenTheCreateFails(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) {
+		s.reboot(first.Pane)
+		s.FailCreate = true
+	})
+	_, err = r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.Error(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.FailCreate = false })
+
+	started, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+
+	require.NoError(t, err)
+	assert.Equal(t, first.Session, started.Session)
+	assert.Contains(t, r.term(t, started.Pane).Command, "'--resume' '"+first.Session+"'")
 }
