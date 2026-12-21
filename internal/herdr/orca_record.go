@@ -24,6 +24,9 @@ type orcaWorker struct {
 	Tab string `json:"tab"`
 	// Resumed is true when the worker was started on the session of an earlier one.
 	Resumed bool `json:"resumed,omitempty"`
+	// Ended is true once dispatch saw the terminal's program end. A reboot makes a pane whose
+	// program ended look like one whose program it took, and only this keeps it from a resume.
+	Ended bool `json:"ended,omitempty"`
 }
 
 // orcaHandle is the shape of a handle a record may be named for. A hook reads the handle from its

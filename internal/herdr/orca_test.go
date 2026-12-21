@@ -926,3 +926,113 @@ func TestOrcaStartWorkerKeepsTheLostSessionWhenTheCreateFails(t *testing.T) {
 	assert.Equal(t, first.Session, started.Session)
 	assert.Contains(t, r.term(t, started.Pane).Command, "'--resume' '"+first.Session+"'")
 }
+
+// Orca restores the pane of a Claude that had already exited as it restores a running one's, so a
+// worker dispatch saw end before the reboot is never resumed.
+func TestOrcaStartWorkerNeverResumesAClaudeThatExitedBeforeAReboot(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) {
+		term := s.term(first.Pane)
+		term.Connected, term.Agent = false, nil
+	})
+	_, err = r.orca.Read(context.Background())
+	require.NoError(t, err)
+	var restored string
+	r.edit(t, func(s *orcaStandIn) { restored = s.reboot(first.Pane) })
+	w := r.worker(tree)
+	w.Program.Session = "ffffffff-0000-4000-8000-000000000000"
+
+	started, err := r.orca.StartWorker(context.Background(), w)
+
+	require.NoError(t, err)
+	assert.Equal(t, w.Program.Session, started.Session)
+	assert.NotContains(t, r.term(t, started.Pane).Command, "--resume")
+	assert.Nil(t, r.held(t).term(restored))
+}
+
+// After a reboot the worker's record names a handle Orca no longer lists, so closing the tree
+// closes the pane Orca restored it to.
+func TestOrcaCloseWorkspaceClosesThePaneOrcaRestoredAfterAReboot(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.reboot(first.Pane) })
+
+	require.NoError(t, r.orca.CloseWorkspace(context.Background(), tree))
+
+	assert.Empty(t, r.held(t).Terms)
+	started, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	assert.NotContains(t, r.term(t, started.Pane).Command, "--resume")
+}
+
+// A restored pane that won't close keeps its record, so a later start closes it, and never
+// resumes it, since its session lives on in the worker that resumed it.
+func TestOrcaStartWorkerClosesARestoredPaneThatWouldNotCloseOnTheNextStart(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	var restored string
+	r.edit(t, func(s *orcaStandIn) {
+		restored = s.reboot(first.Pane)
+		s.FailClose = true
+	})
+	resumed, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	require.NotNil(t, r.held(t).term(restored))
+	r.edit(t, func(s *orcaStandIn) {
+		s.FailClose = false
+		term := s.term(resumed.Pane)
+		term.Connected, term.Agent = false, nil
+	})
+	w := r.worker(tree)
+	w.Program.Session = "ffffffff-0000-4000-8000-000000000000"
+
+	started, err := r.orca.StartWorker(context.Background(), w)
+
+	require.NoError(t, err)
+	assert.Equal(t, w.Program.Session, started.Session)
+	assert.Nil(t, r.held(t).term(restored))
+}
+
+func TestOrcaStartWorkerRefusesATreeWhosePaneOrcaRestoredRunsAgain(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		agent *orcaStandInAgent
+		want  func(t *testing.T, err error)
+	}{
+		{
+			name:  "a Claude runs there",
+			agent: &orcaStandInAgent{State: "working", Session: new("orca-1")},
+			want:  func(t *testing.T, err error) { require.ErrorIs(t, err, herdr.ErrSessionRunning) },
+		},
+		{
+			name: "it runs no agent yet",
+			want: func(t *testing.T, err error) {
+				var loading *herdr.TerminalWithoutAgent
+				require.ErrorAs(t, err, &loading)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := newOrcaRig(t)
+			tree := t.TempDir()
+			first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+			require.NoError(t, err)
+			r.edit(t, func(s *orcaStandIn) {
+				term := s.term(s.reboot(first.Pane))
+				term.Connected, term.Agent = true, test.agent
+			})
+
+			_, err = r.orca.StartWorker(context.Background(), r.worker(tree))
+
+			test.want(t, err)
+			assert.Len(t, r.held(t).Terms, 1)
+		})
+	}
+}

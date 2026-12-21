@@ -284,6 +284,10 @@ func (o *Orca) Read(ctx context.Context) (Snapshot, error) {
 		// Orca keeps the tab of a terminal whose program ended, so the loop sees an agent-less tab
 		// there and can close it.
 		if !t.Connected {
+			if !w.Ended {
+				w.Ended = true
+				_ = o.keepWorker(handle, w)
+			}
 			continue
 		}
 		s.Panes = append(s.Panes, Pane{ID: handle, TabID: t.TabID, WorkspaceID: w.Tree})
@@ -425,27 +429,64 @@ func (o *Orca) CloseTab(ctx context.Context, id string) error {
 	})
 }
 
-// closeWorkers closes each worker terminal that matches and forgets its record. A
-// terminal already gone counts as closed. It reports whether any record matched.
+// closeWorkers closes each worker terminal that matches and forgets its record. A terminal Orca no
+// longer lists by its handle is closed as the pane Orca restored it to after a reboot, and counts as
+// closed when there is none. It reports whether any record matched.
 func (o *Orca) closeWorkers(ctx context.Context, match func(orcaWorker) bool) (bool, error) {
 	records, err := o.workers()
 	if err != nil {
 		return false, err
 	}
 	var errs []error
+	var panes map[string]string
 	matched := false
 	for _, handle := range slices.Sorted(maps.Keys(records)) {
-		if !match(records[handle]) {
+		w := records[handle]
+		if !match(w) {
 			continue
 		}
 		matched = true
-		if err := o.closeTerminal(ctx, handle); err != nil {
+		closed, err := o.closeListed(ctx, handle)
+		if err == nil && !closed {
+			if panes == nil {
+				if panes, err = o.handlesByPane(ctx); err != nil {
+					errs = append(errs, err)
+					continue
+				}
+			}
+			if restored, ok := panes[w.PaneKey]; ok {
+				_, err = o.closeListed(ctx, restored)
+			}
+		}
+		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
 		errs = append(errs, o.forgetWorker(handle))
 	}
 	return matched, errors.Join(errs...)
+}
+
+// handlesByPane is the handle of every terminal Orca lists, by its pane key.
+func (o *Orca) handlesByPane(ctx context.Context) (map[string]string, error) {
+	terminals, _, err := o.terminals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for handle, t := range terminals {
+		out[t.paneKey()] = handle
+	}
+	return out, nil
+}
+
+// closeListed closes the terminal and reports false when Orca lists no such terminal.
+func (o *Orca) closeListed(ctx context.Context, handle string) (bool, error) {
+	err := o.call(ctx, nil, "terminal", "close", "--terminal", handle)
+	if orcaGone(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // closeTerminal closes the terminal, which ends its program. Orca drops the tab with its last

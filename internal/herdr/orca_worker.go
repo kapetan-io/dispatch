@@ -61,16 +61,7 @@ func (o *Orca) StartWorker(ctx context.Context, w Worker) (Started, error) {
 			}
 			return err
 		}
-		// A lost worker's record and restored pane are the only copy of its session, so they go
-		// only once the new worker's record is kept, and a start that fails before then resumes it
-		// next time. The new worker runs by now, so a forget or close that fails leaves only a
-		// record or pane that the next start of the tree clears.
-		for _, handle := range gone.records {
-			_ = o.forgetWorker(handle)
-		}
-		for _, handle := range gone.panes {
-			_ = o.closeTerminal(context.WithoutCancel(ctx), handle)
-		}
+		o.clearLost(context.WithoutCancel(ctx), gone)
 		started = Started{Pane: t.Handle, Agent: "dw-" + treekey.Digest("dispatch-terminal", w.Dir, 24), Session: session}
 		return nil
 	})
@@ -86,8 +77,9 @@ func (o *Orca) StartWorker(ctx context.Context, w Worker) (Started, error) {
 // its program; a closed one's pane is gone. clearTree returns a restored worker's session, which the
 // caller resumes unless this launch took the lease fresh, as the Herdr app adapter resumes a Claude
 // its host lost. A closed worker starts fresh, as under Rex. The unlisted records and the restored
-// panes are left for the caller to remove once its new worker is recorded. A program that ended by
-// itself is never resumed, because a Claude that exited was quit or crashed.
+// panes are left for the caller to clear with clearLost once its new worker is recorded. A program
+// that ended by itself is never resumed, because a Claude that exited was quit or crashed, and a
+// record marked Ended keeps that true across a reboot.
 func (o *Orca) clearTree(ctx context.Context, tree string) (lostWorkers, error) {
 	records, err := o.workers()
 	if err != nil {
@@ -116,7 +108,7 @@ func (o *Orca) clearTree(ctx context.Context, tree string) (lostWorkers, error) 
 	}
 	var loading *TerminalWithoutAgent
 	var ended []string
-	var gone lostWorkers
+	gone := lostWorkers{panes: map[string]string{}}
 	for _, handle := range mine {
 		t, listed := terminals[handle]
 		if !listed {
@@ -135,8 +127,8 @@ func (o *Orca) clearTree(ctx context.Context, tree string) (lostWorkers, error) 
 				}
 				continue
 			}
-			gone.panes = append(gone.panes, restored.Handle)
-			if gone.session == "" {
+			gone.panes[handle] = restored.Handle
+			if gone.session == "" && !records[handle].Ended {
 				gone.session = records[handle].Session
 			}
 			continue
@@ -169,12 +161,33 @@ func (o *Orca) clearTree(ctx context.Context, tree string) (lostWorkers, error) 
 
 // lostWorkers is what clearTree found of a tree's workers that Orca no longer lists by handle.
 type lostWorkers struct {
-	// session is the session to resume, "" when no lost worker left a restored pane.
+	// session is the session to resume, "" when no lost worker whose program still ran left a
+	// restored pane.
 	session string
 	// records are the handles of the lost workers' records.
 	records []string
-	// panes are the handles Orca restored the lost workers' panes under.
-	panes []string
+	// panes are the handles Orca restored lost workers' panes under, by the handle of the record.
+	panes map[string]string
+}
+
+// clearLost closes the restored panes and forgets the lost workers' records, once a new worker is
+// recorded. A record whose pane won't close stays, marked Ended so it is never resumed, and the
+// next start of the tree closes the pane again. The new worker runs by now, so nothing here fails
+// the start.
+func (o *Orca) clearLost(ctx context.Context, gone lostWorkers) {
+	records, _ := o.workers()
+	for _, handle := range gone.records {
+		if restored, ok := gone.panes[handle]; ok {
+			if err := o.closeTerminal(ctx, restored); err != nil {
+				if w, ok := records[handle]; ok {
+					w.Ended = true
+					_ = o.keepWorker(handle, w)
+				}
+				continue
+			}
+		}
+		_ = o.forgetWorker(handle)
+	}
 }
 
 // command is the line Orca types into the terminal's shell. exec makes the terminal end with the
