@@ -1036,3 +1036,24 @@ func TestOrcaStartWorkerRefusesATreeWhosePaneOrcaRestoredRunsAgain(t *testing.T)
 		})
 	}
 }
+
+// A restored pane that runs a program again was started by someone other than dispatch, so closing
+// the tree leaves it open and drops only the worker's record.
+func TestOrcaCloseWorkspaceLeavesARestoredPaneThatRunsAgain(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	var restored string
+	r.edit(t, func(s *orcaStandIn) {
+		restored = s.reboot(first.Pane)
+		s.term(restored).Connected = true
+	})
+
+	require.NoError(t, r.orca.CloseWorkspace(context.Background(), tree))
+
+	require.NotNil(t, r.held(t).term(restored))
+	started, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	assert.NotContains(t, r.term(t, started.Pane).Command, "--resume")
+}

@@ -175,11 +175,10 @@ type lostWorkers struct {
 // next start of the tree closes the pane again. The new worker runs by now, so nothing here fails
 // the start.
 func (o *Orca) clearLost(ctx context.Context, gone lostWorkers) {
-	records, _ := o.workers()
 	for _, handle := range gone.records {
 		if restored, ok := gone.panes[handle]; ok {
 			if err := o.closeTerminal(ctx, restored); err != nil {
-				if w, ok := records[handle]; ok {
+				if w, ok := o.worker(handle); ok {
 					w.Ended = true
 					_ = o.keepWorker(handle, w)
 				}

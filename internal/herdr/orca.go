@@ -285,8 +285,7 @@ func (o *Orca) Read(ctx context.Context) (Snapshot, error) {
 		// there and can close it.
 		if !t.Connected {
 			if !w.Ended {
-				w.Ended = true
-				_ = o.keepWorker(handle, w)
+				o.markEnded(handle)
 			}
 			continue
 		}
@@ -329,13 +328,16 @@ func (o *Orca) OpenWorkspace(ctx context.Context, w NewWorkspace) (string, error
 	return w.Path, nil
 }
 
+// lockPath is the structure lock's file, which every start and close of a worker terminal holds.
+func (o *Orca) lockPath() string { return filepath.Join(o.stateDir, "orca.lock") }
+
 // withStructure runs fn holding the structure lock that every start and close of a worker
 // terminal takes, because Orca can't refuse a second terminal for a tree.
 func (o *Orca) withStructure(ctx context.Context, fn func() error) error {
 	if err := os.MkdirAll(o.stateDir, 0o755); err != nil {
 		return fmt.Errorf("while creating the state directory for orca.lock: %w", err)
 	}
-	held, err := lock.Wait(ctx, filepath.Join(o.stateDir, "orca.lock"))
+	held, err := lock.Wait(ctx, o.lockPath())
 	if err != nil {
 		return err
 	}
@@ -430,15 +432,15 @@ func (o *Orca) CloseTab(ctx context.Context, id string) error {
 }
 
 // closeWorkers closes each worker terminal that matches and forgets its record. A terminal Orca no
-// longer lists by its handle is closed as the pane Orca restored it to after a reboot, and counts as
-// closed when there is none. It reports whether any record matched.
+// longer lists by its handle is closed as the pane Orca restored it to after a reboot, when nothing
+// runs there, and counts as closed when there is none. It reports whether any record matched.
 func (o *Orca) closeWorkers(ctx context.Context, match func(orcaWorker) bool) (bool, error) {
 	records, err := o.workers()
 	if err != nil {
 		return false, err
 	}
 	var errs []error
-	var panes map[string]string
+	var panes map[string]orcaTerminal
 	matched := false
 	for _, handle := range slices.Sorted(maps.Keys(records)) {
 		w := records[handle]
@@ -449,13 +451,15 @@ func (o *Orca) closeWorkers(ctx context.Context, match func(orcaWorker) bool) (b
 		closed, err := o.closeListed(ctx, handle)
 		if err == nil && !closed {
 			if panes == nil {
-				if panes, err = o.handlesByPane(ctx); err != nil {
+				if panes, err = o.terminalsByPane(ctx); err != nil {
 					errs = append(errs, err)
 					continue
 				}
 			}
-			if restored, ok := panes[w.PaneKey]; ok {
-				_, err = o.closeListed(ctx, restored)
+			// A restored pane that runs a program again was started by someone other than
+			// dispatch, as clearTree also takes it, so only the record goes.
+			if restored, ok := panes[w.PaneKey]; ok && !restored.Connected {
+				_, err = o.closeListed(ctx, restored.Handle)
 			}
 		}
 		if err != nil {
@@ -467,15 +471,15 @@ func (o *Orca) closeWorkers(ctx context.Context, match func(orcaWorker) bool) (b
 	return matched, errors.Join(errs...)
 }
 
-// handlesByPane is the handle of every terminal Orca lists, by its pane key.
-func (o *Orca) handlesByPane(ctx context.Context) (map[string]string, error) {
+// terminalsByPane is every terminal Orca lists, by its pane key.
+func (o *Orca) terminalsByPane(ctx context.Context) (map[string]orcaTerminal, error) {
 	terminals, _, err := o.terminals(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
-	for handle, t := range terminals {
-		out[t.paneKey()] = handle
+	out := map[string]orcaTerminal{}
+	for _, t := range terminals {
+		out[t.paneKey()] = t
 	}
 	return out, nil
 }

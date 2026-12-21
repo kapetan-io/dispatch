@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/kapetan-io/dispatch/internal/lock"
 )
 
 // orcaWorker is what dispatch keeps of a worker terminal it started in Orca. Orca has no labels on
@@ -101,6 +103,21 @@ func (o *Orca) keepWorker(handle string, w orcaWorker) error {
 }
 
 // forgetWorker removes the record of the worker in handle. A record already gone is not an error.
+// markEnded marks the record of handle Ended, holding the structure lock so a start or close that
+// forgets the record in the meantime doesn't get it written back. When a start or close holds the
+// lock it leaves the mark to the next read rather than wait.
+func (o *Orca) markEnded(handle string) {
+	held, err := lock.Acquire(o.lockPath())
+	if err != nil {
+		return
+	}
+	defer func() { _ = held.Release() }()
+	if w, ok := o.worker(handle); ok && !w.Ended {
+		w.Ended = true
+		_ = o.keepWorker(handle, w)
+	}
+}
+
 func (o *Orca) forgetWorker(handle string) error {
 	err := os.Remove(filepath.Join(o.recordDir(), handle+".json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
