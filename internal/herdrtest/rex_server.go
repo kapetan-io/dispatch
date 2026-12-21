@@ -148,7 +148,7 @@ func CleanEnv() environment.Environment {
 	var kept environment.Environment
 	for _, kv := range environment.Process() {
 		name, _, _ := strings.Cut(kv, "=")
-		if !strings.HasPrefix(name, "HC_") && !strings.HasPrefix(name, "HERDR_") && !strings.HasPrefix(name, "REX_") && !strings.HasPrefix(name, "CLAUDE_CODE_") && !slices.Contains([]string{"CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_PID"}, name) {
+		if !strings.HasPrefix(name, "HC_") && !strings.HasPrefix(name, "HERDR_") && !strings.HasPrefix(name, "REX_") && !strings.HasPrefix(name, "ORCA_") && !strings.HasPrefix(name, "CLAUDE_CODE_") && !slices.Contains([]string{"CLAUDECODE", "CLAUDE_EFFORT", "CLAUDE_PID"}, name) {
 			kept = append(kept, kv)
 		}
 	}

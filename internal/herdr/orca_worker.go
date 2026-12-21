@@ -1,0 +1,259 @@
+package herdr
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/kapetan-io/dispatch/internal/treekey"
+)
+
+func (o *Orca) StartWorker(ctx context.Context, w Worker) (Started, error) {
+	program := w.Program
+	exe, err := findExecutable(o.env, program)
+	if err != nil {
+		return Started{}, err
+	}
+	var started Started
+	err = o.withStructure(ctx, func() error {
+		previous, err := o.clearTree(ctx, w.Dir)
+		if err != nil {
+			return err
+		}
+		argv, session := program.StartArgv(), program.Session
+		if resume, ok := program.ResumeArgv(previous); ok && !w.FreshLease {
+			argv, session = resume, previous
+		}
+		command, err := o.command(w, exe, argv)
+		if err != nil {
+			return err
+		}
+		var made struct {
+			Terminal struct {
+				Handle  string `json:"handle"`
+				TabID   string `json:"tabId"`
+				PaneKey string `json:"paneKey"`
+			} `json:"terminal"`
+		}
+		if err := o.call(ctx, &made, "terminal", "create", "--worktree", "path:"+w.Dir, "--title", w.Label, "--command", command); err != nil {
+			return err
+		}
+		t := made.Terminal
+		if err := o.keep(t.Handle, orcaWorker{Tree: w.Dir, Session: session, PaneKey: t.PaneKey, Tab: t.TabID}); err != nil {
+			// A terminal with no record is no worker of dispatch's, so it must not outlive the failure.
+			_ = o.closeTerminal(context.WithoutCancel(ctx), t.Handle)
+			return err
+		}
+		started = Started{Pane: t.Handle, Agent: "dw-" + treekey.Digest("dispatch-terminal", w.Dir, 24), Session: session}
+		return nil
+	})
+	return started, err
+}
+
+// clearTree checks the tree's worker terminals. It fails with ErrSessionRunning when a Claude runs
+// in one, and with *TerminalWithoutAgent when one runs none, because that may be a racing launch
+// still loading. It closes the terminals whose program ended and forgets those Orca no longer
+// lists. It returns the session of a terminal Orca lost, such as to an Orca restart or a tab the
+// user closed, which the caller resumes unless this launch took the lease fresh. A program that
+// ended by itself is never resumed, because a Claude that exited was quit or crashed.
+func (o *Orca) clearTree(ctx context.Context, tree string) (string, error) {
+	records, err := o.records()
+	if err != nil {
+		return "", err
+	}
+	var mine []string
+	for _, handle := range slices.Sorted(maps.Keys(records)) {
+		if treekey.Of(records[handle].Tree) == treekey.Of(tree) {
+			mine = append(mine, handle)
+		}
+	}
+	if len(mine) == 0 {
+		return "", nil
+	}
+	terminals, _, err := o.terminals(ctx)
+	if err != nil {
+		return "", err
+	}
+	agents, err := o.agents(ctx)
+	if err != nil {
+		return "", err
+	}
+	var loading *TerminalWithoutAgent
+	var ended, lost []string
+	for _, handle := range mine {
+		t, listed := terminals[handle]
+		switch {
+		case !listed:
+			lost = append(lost, handle)
+		case !t.Connected:
+			ended = append(ended, handle)
+		default:
+			if _, running := agents[t.paneKey()]; running {
+				return "", ErrSessionRunning
+			}
+			if loading == nil {
+				loading = &TerminalWithoutAgent{Address: handle}
+			}
+		}
+	}
+	if loading != nil {
+		return "", loading
+	}
+	for _, handle := range ended {
+		if err := o.closeTerminal(ctx, handle); err != nil {
+			return "", err
+		}
+		if err := o.forget(handle); err != nil {
+			return "", err
+		}
+	}
+	var previous string
+	for _, handle := range lost {
+		if previous == "" {
+			previous = records[handle].Session
+		}
+		if err := o.forget(handle); err != nil {
+			return "", err
+		}
+	}
+	return previous, nil
+}
+
+// command is the line Orca types into the terminal's shell. exec makes the terminal end with the
+// program, so Orca shows a program that ended as a disconnected terminal and not a shell prompt.
+// env sets dispatch's stamps, and PATH is one of them so the worker's shims come first.
+func (o *Orca) command(w Worker, exe string, argv []string) (string, error) {
+	stamps := map[string]string{
+		"PATH":                 strings.Join(append(slices.Clone(w.Program.PathFirst), o.env.Get("PATH")), ":"),
+		"AUTONOMOUS_WORKER":    "1",
+		"DISPATCH_PLUGIN_ROOT": w.PluginRoot,
+	}
+	if o.dispatchBin != "" {
+		stamps["DISPATCH_BIN"] = o.dispatchBin
+	}
+	maps.Copy(stamps, w.Program.Env)
+	words := []string{"exec", "/usr/bin/env"}
+	for _, key := range slices.Sorted(maps.Keys(stamps)) {
+		words = append(words, key+"="+stamps[key])
+	}
+	words = append(append(words, exe), argv...)
+	var line []string
+	for i, word := range words {
+		if i < 2 {
+			line = append(line, word)
+			continue
+		}
+		quoted, err := shellWord(word)
+		if err != nil {
+			return "", err
+		}
+		line = append(line, quoted)
+	}
+	return strings.Join(line, " "), nil
+}
+
+// shellWord single-quotes word for the user's login shell, which may be fish. Inside single quotes
+// fish still reads a backslash or a quote as an escape and a POSIX shell doesn't, so a word holding
+// either is refused rather than passed differently by the two.
+func shellWord(word string) (string, error) {
+	if strings.ContainsAny(word, `'\`) {
+		return "", fmt.Errorf("the worker's command holds %q, and a quote or backslash can't be passed through Orca's shell", word)
+	}
+	return "'" + word + "'", nil
+}
+
+func (o *Orca) Kickoff(ctx context.Context, pane, text string, startup Startup) error {
+	w, ok := o.record(pane)
+	if !ok {
+		return ErrKickoffUnconfirmed
+	}
+	return o.workLog.kickoff(ctx, orcaKickoff{o: o, pane: pane, key: w.PaneKey}, text, startup)
+}
+
+// orcaKickoff gives the kickoff driver Orca's four operations on one terminal. Its send never answers
+// started, because Orca can't report delivery to a Claude it did not launch itself.
+type orcaKickoff struct {
+	o    *Orca
+	pane string
+	key  string
+}
+
+func (k orcaKickoff) read(ctx context.Context) (observed, error) {
+	var shown struct {
+		Terminal orcaTerminal `json:"terminal"`
+	}
+	err := k.o.call(ctx, &shown, "terminal", "show", "--terminal", k.pane)
+	if orcaGone(err) {
+		return observed{}, nil
+	}
+	if err != nil {
+		return observed{}, err
+	}
+	if t := shown.Terminal; !t.Connected {
+		// A tab someone closed took the program with it; anything else ended by itself.
+		if t.ExitCause != nil && t.ExitCause.Kind == "operator_close" {
+			return observed{}, nil
+		}
+		o := observed{Exited: true}
+		if t.ExitCause != nil && t.ExitCause.Code != nil {
+			o.Exit = "exit status " + strconv.Itoa(*t.ExitCause.Code)
+		}
+		return o, nil
+	}
+	// The terminal runs nothing but the program, so a live one is the agent even before Orca lists
+	// it: Orca learns of Claude from its hooks, which may not run while a startup dialog shows.
+	o := observed{Alive: true, Agent: true, Status: "unknown"}
+	agents, err := k.o.agents(ctx)
+	if err != nil {
+		return observed{}, err
+	}
+	if a, ok := agents[k.key]; ok {
+		o.Status, o.Turn = a.status(), a.UpdatedAt
+	}
+	return o, nil
+}
+
+// screen is what the terminal shows. Orca reads a rendered screen with no history, so history is
+// not used, and a startup dialog already answered and scrolled off is never answered again.
+func (k orcaKickoff) screen(ctx context.Context, history int) string {
+	var read struct {
+		Terminal struct {
+			Tail []string `json:"tail"`
+		} `json:"terminal"`
+	}
+	if err := k.o.call(ctx, &read, "terminal", "read", "--terminal", k.pane, "--screen"); err != nil {
+		return ""
+	}
+	return oneLine(strings.Join(read.Terminal.Tail, "\n"))
+}
+
+func (k orcaKickoff) press(ctx context.Context, keys []string) {
+	var data strings.Builder
+	for _, key := range keys {
+		data.WriteString(keyBytes(key))
+	}
+	_ = k.o.call(ctx, nil, "terminal", "send", "--terminal", k.pane, "--text", data.String())
+}
+
+// send types text and presses Enter when the status read just before still says status. It
+// returns the agent's last report before the text went in, so a later report shows the text ran.
+func (k orcaKickoff) send(ctx context.Context, text, status string) (sent, error) {
+	before, err := k.read(ctx)
+	if err != nil {
+		return sent{}, err
+	}
+	if !before.Alive {
+		return sent{}, errors.New("the worker's terminal is gone")
+	}
+	if !before.Agent || before.Status != status {
+		return sent{Outcome: sendNotStarted}, nil
+	}
+	if err := k.o.call(ctx, nil, "terminal", "send", "--terminal", k.pane, "--text", text, "--enter"); err != nil {
+		return sent{}, err
+	}
+	return sent{Outcome: sendUnknown, Turn: before.Turn}, nil
+}

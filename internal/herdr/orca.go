@@ -1,0 +1,398 @@
+package herdr
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/kapetan-io/dispatch/internal/environment"
+	"github.com/kapetan-io/dispatch/internal/lock"
+	"github.com/kapetan-io/dispatch/internal/treekey"
+)
+
+// Orca is the Multiplexer that drives a running Orca app through the orca command. Each worker is a
+// terminal Orca runs in the tree's worktree, and Orca never starts or stops from here.
+//
+// The port's words map onto Orca like this. A workspace is the Orca worktree of the tree, with the
+// tree path as its id. A tab is the terminal's tab, with Orca's tab id. A pane is the terminal,
+// with its handle. Which terminals are workers, and on which session, is kept in dispatch's state
+// dir, because Orca has nowhere to keep it.
+type Orca struct {
+	workLog
+	stateDir    string
+	env         environment.Environment
+	dispatchBin string
+	kinds       []string
+
+	mu  sync.Mutex
+	bin string
+}
+
+// NewOrca returns a Multiplexer for Orca that keeps its worker records and its structure lock,
+// orca.lock, in stateDir.
+func NewOrca(stateDir string) *Orca {
+	return &Orca{stateDir: stateDir, workLog: newWorkLog()}
+}
+
+// WithEnv runs orca, and finds it, with env instead of the process's environment. ORCA_USER_DATA_PATH
+// in env picks which Orca profile it reaches.
+func (o *Orca) WithEnv(env environment.Environment) *Orca {
+	o.env = env
+	return o
+}
+
+// WithDispatchBin names the dispatch binary stamped as a started worker's DISPATCH_BIN.
+func (o *Orca) WithDispatchBin(bin string) *Orca {
+	o.dispatchBin = bin
+	return o
+}
+
+// WithKinds names the agents Orca reports that may hold a session. Unset, Orca finds none.
+func (o *Orca) WithKinds(kinds ...string) *Orca {
+	o.kinds = kinds
+	return o
+}
+
+// WithPace sets the unit of waiting between polls while a worker starts. The default is 1s.
+func (o *Orca) WithPace(d time.Duration) *Orca {
+	if d > 0 {
+		o.pace = d
+	}
+	return o
+}
+
+// WithTrace appends what Kickoff sees to the file at path.
+func (o *Orca) WithTrace(path string) *Orca {
+	o.trace = path
+	return o
+}
+
+// WithProgress sends a line to w for each wait and failure while a worker starts.
+func (o *Orca) WithProgress(w io.Writer) *Orca {
+	if w != nil {
+		o.progress = w
+	}
+	return o
+}
+
+var _ Multiplexer = (*Orca)(nil)
+
+func (o *Orca) Name() string { return "Orca" }
+
+// orcaTerminal is a terminal as `orca terminal list` and `orca terminal show` report it.
+type orcaTerminal struct {
+	Handle string `json:"handle"`
+	TabID  string `json:"tabId"`
+	LeafID string `json:"leafId"`
+	// Connected is false once the terminal's program has ended.
+	Connected bool `json:"connected"`
+	ExitCause *struct {
+		Kind string `json:"kind"`
+		Code *int   `json:"code"`
+	} `json:"exitCause"`
+}
+
+// paneKey is the key `orca agent list` names the terminal's agent by.
+func (t orcaTerminal) paneKey() string { return t.TabID + ":" + t.LeafID }
+
+// orcaAgent is an agent as `orca agent list` reports it.
+type orcaAgent struct {
+	// SessionID is Orca's own id for the agent, null until the agent first reports to Orca.
+	SessionID *string `json:"orcaSessionId"`
+	Agent     string  `json:"agent"`
+	State     string  `json:"state"`
+	PaneKey   string  `json:"paneKey"`
+	UpdatedAt uint64  `json:"updatedAt"`
+}
+
+// status is the five words the rest of dispatch reads. Orca's done is an agent at its prompt
+// whether or not it ran a turn, which is idle. Its waiting and blocked both mean the agent needs a
+// person. An agent that has not reported to Orca yet, as Claude at a startup dialog, is unknown,
+// because idle would let the kickoff type into the dialog.
+func (a orcaAgent) status() string {
+	if a.SessionID == nil {
+		return "unknown"
+	}
+	switch a.State {
+	case "working":
+		return "working"
+	case "done":
+		return "idle"
+	case "blocked", "waiting":
+		return "blocked"
+	}
+	return "unknown"
+}
+
+// terminals lists every terminal Orca runs, by handle, and the title of every tab.
+func (o *Orca) terminals(ctx context.Context) (map[string]orcaTerminal, map[string]string, error) {
+	var list struct {
+		Terminals []orcaTerminal `json:"terminals"`
+		Layouts   []struct {
+			Root map[string]any `json:"root"`
+		} `json:"visualLayouts"`
+	}
+	if err := o.call(ctx, &list, "terminal", "list", "--include-visual-layouts"); err != nil {
+		return nil, nil, err
+	}
+	terminals := map[string]orcaTerminal{}
+	for _, t := range list.Terminals {
+		terminals[t.Handle] = t
+	}
+	titles := map[string]string{}
+	for _, l := range list.Layouts {
+		tabTitles(l.Root, titles)
+	}
+	return terminals, titles, nil
+}
+
+// tabTitles collects the title of each tab in a layout. The tab title is the one the window shows
+// and `orca terminal rename` sets; a terminal's own title is its pane's.
+func tabTitles(node any, titles map[string]string) {
+	switch n := node.(type) {
+	case map[string]any:
+		if tabs, ok := n["tabs"].([]any); ok {
+			for _, tab := range tabs {
+				if t, ok := tab.(map[string]any); ok {
+					id, _ := t["tabId"].(string)
+					title, _ := t["title"].(string)
+					if id != "" {
+						titles[id] = title
+					}
+				}
+			}
+		}
+		for _, child := range n {
+			tabTitles(child, titles)
+		}
+	case []any:
+		for _, child := range n {
+			tabTitles(child, titles)
+		}
+	}
+}
+
+// agents lists every agent Orca reports, by pane key, keeping only the kinds dispatch runs.
+func (o *Orca) agents(ctx context.Context) (map[string]orcaAgent, error) {
+	var list struct {
+		Agents []orcaAgent `json:"agents"`
+	}
+	if err := o.call(ctx, &list, "agent", "list"); err != nil {
+		return nil, err
+	}
+	out := map[string]orcaAgent{}
+	for _, a := range list.Agents {
+		if slices.Contains(o.kinds, a.Agent) && a.PaneKey != "" {
+			out[a.PaneKey] = a
+		}
+	}
+	return out, nil
+}
+
+// workspaceLabel is the display name Orca shows for the tree, or "" when Orca can't say.
+func (o *Orca) workspaceLabel(ctx context.Context, tree string) string {
+	var shown struct {
+		Worktree struct {
+			DisplayName string `json:"displayName"`
+		} `json:"worktree"`
+	}
+	if err := o.call(ctx, &shown, "worktree", "show", "--worktree", "path:"+tree); err != nil {
+		return ""
+	}
+	return shown.Worktree.DisplayName
+}
+
+func (o *Orca) Read(ctx context.Context) (Snapshot, error) {
+	records, err := o.records()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if len(records) == 0 {
+		return Snapshot{}, nil
+	}
+	terminals, titles, err := o.terminals(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	agents, err := o.agents(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	var s Snapshot
+	spaces, tabs := map[string]bool{}, map[string]bool{}
+	for _, handle := range slices.Sorted(maps.Keys(records)) {
+		w := records[handle]
+		t, listed := terminals[handle]
+		if !listed {
+			continue
+		}
+		if !spaces[w.Tree] {
+			spaces[w.Tree] = true
+			s.Workspaces = append(s.Workspaces, Workspace{ID: w.Tree, Label: o.workspaceLabel(ctx, w.Tree), CheckoutPath: w.Tree})
+		}
+		if !tabs[t.TabID] {
+			tabs[t.TabID] = true
+			s.Tabs = append(s.Tabs, Tab{ID: t.TabID, Label: titles[t.TabID], WorkspaceID: w.Tree})
+		}
+		if !t.Connected {
+			continue
+		}
+		s.Panes = append(s.Panes, Pane{ID: handle, TabID: t.TabID, WorkspaceID: w.Tree})
+		if a, ok := agents[t.paneKey()]; ok {
+			s.Agents = append(s.Agents, Agent{Kind: a.Agent, Status: a.status(), PaneID: handle, TabID: t.TabID, WorkspaceID: w.Tree, Session: w.Session})
+		}
+	}
+	return s, nil
+}
+
+// AgentAt costs one orca call for a terminal dispatch started, and none for any other, because
+// the hooks that ask run in every Claude session on the machine.
+func (o *Orca) AgentAt(ctx context.Context, pane string) (Agent, bool, error) {
+	w, ok := o.record(pane)
+	if !ok {
+		return Agent{}, false, nil
+	}
+	agents, err := o.agents(ctx)
+	if err != nil {
+		return Agent{}, false, err
+	}
+	a, ok := agents[w.PaneKey]
+	if !ok {
+		return Agent{}, false, nil
+	}
+	return Agent{Kind: a.Agent, Status: a.status(), PaneID: pane, TabID: w.Tab, WorkspaceID: w.Tree, Session: w.Session}, true, nil
+}
+
+// OpenWorkspace registers the repo with Orca when Orca lacks it, because a tree of an unregistered
+// repo takes no terminal, and returns the tree as the workspace id.
+func (o *Orca) OpenWorkspace(ctx context.Context, w NewWorkspace) (string, error) {
+	err := o.call(ctx, nil, "repo", "show", "--repo", "path:"+w.Repo)
+	if orcaGone(err) {
+		err = o.call(ctx, nil, "repo", "add", "--path", w.Repo)
+	}
+	if err != nil {
+		return "", err
+	}
+	return w.Path, nil
+}
+
+// withStructure runs fn holding the structure lock that every start and close of a worker
+// terminal takes, because Orca can't refuse a second terminal for a tree.
+func (o *Orca) withStructure(ctx context.Context, fn func() error) error {
+	if err := os.MkdirAll(o.stateDir, 0o755); err != nil {
+		return fmt.Errorf("while creating the state directory for orca.lock: %w", err)
+	}
+	held, err := lock.Wait(ctx, filepath.Join(o.stateDir, "orca.lock"))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = held.Release() }()
+	return fn()
+}
+
+// RenameWorkspace sets the display name Orca shows for the tree. A tree no worker holds is left alone.
+func (o *Orca) RenameWorkspace(ctx context.Context, id, label string) error {
+	if !o.holds(id) {
+		return nil
+	}
+	err := o.call(ctx, nil, "worktree", "set", "--worktree", "path:"+id, "--display-name", label)
+	if orcaGone(err) {
+		return nil
+	}
+	return err
+}
+
+// holds reports whether a worker record names tree, compared as treekey.Of does.
+func (o *Orca) holds(tree string) bool {
+	records, err := o.records()
+	if err != nil {
+		return false
+	}
+	for _, w := range records {
+		if treekey.Of(w.Tree) == treekey.Of(tree) {
+			return true
+		}
+	}
+	return false
+}
+
+// RenameTab sets the title of a worker's tab. A tab no worker holds is left alone.
+func (o *Orca) RenameTab(ctx context.Context, id, label string) error {
+	records, err := o.records()
+	if err != nil {
+		return err
+	}
+	for _, handle := range slices.Sorted(maps.Keys(records)) {
+		if records[handle].Tab != id {
+			continue
+		}
+		err := o.call(ctx, nil, "terminal", "rename", "--terminal", handle, "--title", label)
+		if orcaGone(err) {
+			continue
+		}
+		return err
+	}
+	return nil
+}
+
+// CloseWorkspace closes every worker terminal on the tree and returns the tree's display name to
+// Orca's own, so a tree back in the pool shows no ticket. Terminals the user opened there are left alone.
+func (o *Orca) CloseWorkspace(ctx context.Context, id string) error {
+	return o.withStructure(ctx, func() error {
+		closed, err := o.closeWorkers(ctx, func(w orcaWorker) bool { return treekey.Of(w.Tree) == treekey.Of(id) })
+		if err != nil || !closed {
+			return err
+		}
+		err = o.call(ctx, nil, "worktree", "set", "--worktree", "path:"+id, "--display-name=")
+		if orcaGone(err) {
+			return nil
+		}
+		return err
+	})
+}
+
+func (o *Orca) CloseTab(ctx context.Context, id string) error {
+	return o.withStructure(ctx, func() error {
+		_, err := o.closeWorkers(ctx, func(w orcaWorker) bool { return w.Tab == id })
+		return err
+	})
+}
+
+// closeWorkers closes the tab of each worker terminal that matches and forgets its record. A
+// terminal already gone counts as closed. It reports whether any record matched.
+func (o *Orca) closeWorkers(ctx context.Context, match func(orcaWorker) bool) (bool, error) {
+	records, err := o.records()
+	if err != nil {
+		return false, err
+	}
+	var errs []error
+	matched := false
+	for _, handle := range slices.Sorted(maps.Keys(records)) {
+		if !match(records[handle]) {
+			continue
+		}
+		matched = true
+		if err := o.closeTerminal(ctx, handle); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, o.forget(handle))
+	}
+	return matched, errors.Join(errs...)
+}
+
+// closeTerminal closes the terminal's whole tab, which ends its program.
+func (o *Orca) closeTerminal(ctx context.Context, handle string) error {
+	err := o.call(ctx, nil, "terminal", "close", "--terminal", handle, "--tab")
+	if orcaGone(err) {
+		return nil
+	}
+	return err
+}

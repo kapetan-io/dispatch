@@ -142,6 +142,21 @@ func TestRunShowsTheTicketSystemsAndMultiplexerThisConfigUses(t *testing.T) {
 	assert.Contains(t, out, "         herdr      off\n")
 }
 
+func TestRunShowsOrcaAsTheMultiplexerWhenThePluginsOrcaTableIsWritten(t *testing.T) {
+	t.Parallel()
+	d := newDispatch(t, dispatchOptions{Config: "[plugins.orca]\n"})
+	d.Linear.Tickets(ticket("ENG-1", "In Review", "dispatch"))
+
+	d.StartBeforeTheEvents()
+	require.Eventually(t, func() bool { return strings.Contains(d.LoopOut(), " start: ") }, 15*time.Second, 10*time.Millisecond)
+	out := d.LoopOut()
+	d.Stop()
+
+	assert.Contains(t, out, "READING  linear, orca, github, treehouse\n")
+	assert.Contains(t, out, "         orca       0 workspaces, 0 agents\n")
+	assert.Contains(t, out, "         herdr      off\n")
+}
+
 func TestRunPrintsTheStartupScreenInATerminal(t *testing.T) {
 	t.Parallel()
 	d := newDispatch(t, dispatchOptions{})

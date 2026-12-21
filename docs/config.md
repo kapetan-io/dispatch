@@ -74,7 +74,7 @@ design = ""
 review_dir = ""
 ```
 
-Repos have no default, so the block shows one repo with every setting at its default, and `path` is required. Without any `[repos.<label>]` table, every In Progress ticket escalates to Needs Human because its repo isn't configured. A leading `~` in `dispatch.rules`, `history.dir`, `plugins.herdr.plugin_root`, `plugins.rex.plugin_root`, `plugins.local.path` and in every repo's `path` and `review_dir` expands to your home directory.
+Repos have no default, so the block shows one repo with every setting at its default, and `path` is required. Without any `[repos.<label>]` table, every In Progress ticket escalates to Needs Human because its repo isn't configured. A leading `~` in `dispatch.rules`, `history.dir`, `plugins.herdr.plugin_root`, `plugins.rex.plugin_root`, `plugins.orca.plugin_root`, `plugins.local.path` and in every repo's `path` and `review_dir` expands to your home directory.
 
 ## `[dispatch]`
 
@@ -167,7 +167,7 @@ A rule names the service and a path, and dispatch sends `Authorization: Bearer <
 
 ## `[plugins.rex]`
 
-Writing the table, even empty, runs your workers in Rex instead of herdr. It cannot sit beside `[plugins.herdr]`, and a config with both stops dispatch at load, because workers run in one host.
+Writing the table, even empty, runs your workers in Rex instead of herdr. It cannot sit beside `[plugins.herdr]` or `[plugins.orca]`, and a config with two of them stops dispatch at load, because workers run in one host.
 
 ```toml
 [plugins.rex]
@@ -181,6 +181,23 @@ delete_empty_sessions = false
 | `delete_empty_sessions` | `false` | When a worker's close leaves its repo session with no tab or block at all, delete the session. Off, the emptied session stays. A session that still holds a block of yours or another worker's, including one outside every window, is never deleted, and neither is one this close removed nothing from. Leave it off if your Rex server runs with `--exit-empty` and you don't keep the Rex app open: deleting the last session stops that server, and dispatch never starts it again. |
 
 Rex has to be open. Dispatch never starts it, and a command that needs it exits saying "Rex is not running". It finds `rex` on PATH, then in `/Applications/Rex Beta.app`. Each repo gets a Rex session named for the folder of its main checkout, and each worker is a block in a window of that session. A close ends the worker and, unless `delete_empty_sessions` is on, leaves the session.
+
+## `[plugins.orca]`
+
+Writing the table, even empty, runs your workers in [Orca](https://github.com/stablyai/orca) instead of herdr. It cannot sit beside `[plugins.herdr]` or `[plugins.rex]`, and a config with two of them stops dispatch at load.
+
+```toml
+[plugins.orca]
+plugin_root = "~/Development/dispatch"
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `plugin_root` | `~/Development/dispatch` | Your checkout of this repo, used as `[plugins.herdr]`'s `plugin_root` is. |
+
+Orca has to be open. Dispatch never starts it, and a command that needs it exits saying "Orca is not running". It finds `orca` on PATH, then in `/Applications/Orca.app`. Each worker is a terminal Orca runs in the tree's worktree, and dispatch registers the repo with Orca the first time it starts a worker there. The sidebar shows the tree as `<emoji> <ticket>` and the terminal's tab as `<ticket> <title>`. A close ends the worker's tab and gives the tree back its own name. Terminals you open yourself in a worker's tree are left alone.
+
+Orca can't report whether typed text started a turn, so a kickoff counts as sent when Orca's agent list shows the worker reporting again after the text went in.
 
 ### Resuming your own Claude sessions after a Rex restart
 

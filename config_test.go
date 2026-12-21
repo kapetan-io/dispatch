@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/kapetan-io/dispatch"
+	"github.com/kapetan-io/dispatch/internal/config"
 	"github.com/kapetan-io/dispatch/internal/linear"
 )
 
@@ -873,4 +874,42 @@ func TestConfigRejectsRexAndHerdrTogether(t *testing.T) {
 	_, err := loadExample(t, "[plugins.rex]\n\n[plugins.herdr]\n")
 
 	require.ErrorContains(t, err, "plugins.rex and plugins.herdr are both set")
+}
+
+func TestConfigRunsWorkersInOrcaWhenThePluginsOrcaTableIsWritten(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, body, wantHost, wantRoot string
+	}{
+		{"EmptyTable", "[plugins.orca]\n", config.HostOrca, filepath.Join(os.Getenv("HOME"), "Development/dispatch")},
+		{"WithPluginRoot", "[plugins.orca]\nplugin_root = \"/plugin\"\n", config.HostOrca, "/plugin"},
+		{"NoTable", "", config.HostTUI, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg, err := loadExample(t, test.body)
+
+			require.NoError(t, err)
+			assert.Equal(t, test.wantHost, cfg.Plugins.Host())
+			if test.wantRoot != "" {
+				assert.Equal(t, test.wantRoot, cfg.Plugins.PluginRoot())
+			}
+		})
+	}
+}
+
+func TestConfigRejectsOrcaBesideAnotherHost(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, body, want string
+	}{
+		{"Herdr", "[plugins.herdr]\n\n[plugins.orca]\n", "plugins.herdr and plugins.orca are both set"},
+		{"Rex", "[plugins.orca]\n\n[plugins.rex]\n", "plugins.rex and plugins.orca are both set"},
+		{"Both", "[plugins.orca]\n\n[plugins.rex]\n\n[plugins.herdr]\n", "plugins.rex, plugins.herdr and plugins.orca are all set"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := loadExample(t, test.body)
+
+			require.ErrorContains(t, err, test.want)
+		})
+	}
 }

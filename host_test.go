@@ -165,6 +165,24 @@ func TestRecordStopLandsTheTurnEndOfASessionInARexBlock(t *testing.T) {
 	assert.Equal(t, []string{"s1/b1"}, d.fakes().Calls("herdr", "agent-at"))
 }
 
+func TestRecordStopLandsTheTurnEndOfASessionInAnOrcaTerminal(t *testing.T) {
+	t.Parallel()
+	d := newDispatch(t, dispatchOptions{Rules: rule(turnsRule), FakeHarness: true})
+	d.Linear.Tickets(ticket("ENG-1", "In Progress", "dispatch"))
+	d.Workers.Running("ENG-1", "")
+	d.tools.Multiplexer.AddTab(herdr.Tab{ID: "tab-1", Label: "ENG-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddPane(herdr.Pane{ID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddAgent(herdr.Agent{Kind: "fake", Status: "idle", Session: "worker", PaneID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.StartBeforeTheEvents()
+
+	defer d.FromOrcaTerminal("term_1")()
+	require.NoError(t, d.Hook("record-stop", fakeStop(d.worktreeOf("ENG-1"), 1)).Err)
+
+	d.Tick()
+	assert.Equal(t, []string{"ENG-1: turns  of 0", "ENG-1: turns running of 1"}, d.Linear.Comments())
+	assert.Equal(t, []string{"term_1"}, d.fakes().Calls("herdr", "agent-at"))
+}
+
 func TestRecordStopAsksTheAppFirstAndThePaneWhenTheAppDoesNotKnowTheTerminal(t *testing.T) {
 	t.Parallel()
 	d := newDispatch(t, dispatchOptions{Rules: rule(turnsRule), FakeHarness: true})

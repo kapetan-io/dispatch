@@ -288,7 +288,7 @@ func newDispatch(t *testing.T, opts dispatchOptions) *Dispatch {
 	d.env = environment.Process().With("HOME", d.Home).With("LINEAR_API_KEY", "").With("HERDR_PANE_ID", hookPane)
 	// A dispatch build worker's shell sets these, so a test that runs inside one would otherwise
 	// see a worker's pane or a Rex pane it never asked for. A test that wants one sets it.
-	for _, name := range []string{"AUTONOMOUS_WORKER", "REX_SESSION", "REX_BLOCK", "HC_TERMINAL_ID", "DISPATCH_PLUGIN_ROOT", "CLAUDE_CODE_SESSION_ID"} {
+	for _, name := range []string{"AUTONOMOUS_WORKER", "REX_SESSION", "REX_BLOCK", "HC_TERMINAL_ID", "ORCA_TERMINAL_HANDLE", "DISPATCH_PLUGIN_ROOT", "CLAUDE_CODE_SESSION_ID"} {
 		d.env = d.env.With(name, "")
 	}
 	for _, name := range slices.Sorted(maps.Keys(opts.Env)) {
@@ -3445,6 +3445,14 @@ func (d *Dispatch) FromTerminal(terminal string) (restore func()) {
 func (d *Dispatch) FromRexBlock(session, block string) (restore func()) {
 	was := d.env
 	d.env = d.env.With("REX_SESSION", session).With("REX_BLOCK", block).With("HC_TERMINAL_ID", "").With("HERDR_PANE_ID", "")
+	return func() { d.env = was }
+}
+
+// FromOrcaTerminal makes the hooks that run next run in the Orca terminal given, as ORCA_TERMINAL_HANDLE
+// tells them, with no herdr terminal, herdr pane or Rex block, until the returned function is called.
+func (d *Dispatch) FromOrcaTerminal(handle string) (restore func()) {
+	was := d.env
+	d.env = d.env.With("ORCA_TERMINAL_HANDLE", handle).With("HC_TERMINAL_ID", "").With("HERDR_PANE_ID", "").With("REX_SESSION", "").With("REX_BLOCK", "")
 	return func() { d.env = was }
 }
 

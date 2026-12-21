@@ -1,6 +1,6 @@
 # Context
 
-Terms dispatch's tests and docs use for the tools it drives. The multiplexer, the herdr TUI, the Herdr app or Rex, runs each worker's terminal and shows its tree, and treehouse keeps the pools of trees that tickets lease.
+Terms dispatch's tests and docs use for the tools it drives. The multiplexer, the herdr TUI, the Herdr app, Rex or Orca, runs each worker's terminal and shows its tree, and treehouse keeps the pools of trees that tickets lease.
 
 ## Purpose
 
@@ -41,7 +41,7 @@ An interface dispatch owns and names for a tool's role (`treehouse.Pool`, `herdr
 _Avoid_: domain interface (ADR 0001 and older designs use it for the same thing), client interface
 
 **Multiplexer**:
-The product that runs the workers' terminals and shows them: the herdr TUI, herdr-core with the Herdr app as its window, or Rex. `[plugins.herdr] host` picks one of the first two, writing `[plugins.rex]` picks Rex, and dispatch drives only one.
+The product that runs the workers' terminals and shows them: the herdr TUI, herdr-core with the Herdr app as its window, Rex, or Orca. `[plugins.herdr] host` picks one of the first two, writing `[plugins.rex]` picks Rex, writing `[plugins.orca]` picks Orca, and dispatch drives only one.
 _Avoid_: host (reads as a machine), backend
 
 **Stream**:
@@ -116,7 +116,7 @@ _Avoid_: review claim (a claim asserts something to check)
 
 ## Relationships
 
-- Each port has one or more **real adapters** (the multiplexer port has three, one for the herdr TUI, one for herdr-core with the Herdr app and one for Rex) and one **tool fake**, and every **contract scenario** runs against both, except Linear's, which run against the fake only.
+- Each port has one or more **real adapters** (the multiplexer port has four, one for the herdr TUI, one for herdr-core with the Herdr app, one for Rex and one for Orca) and one **tool fake**, and every **contract scenario** runs against both, except Linear's, which run against the fake only.
 - The **drift check** runs the scenarios against the **real adapter** only, and does not run Linear's.
 - Every ticket belongs to exactly one **Ticket system**, and its id's prefix says which.
 - A **Local ticket** has one status, and each status carries any number of **Jobs**. `todo`, `in_progress`, `in_review`, `needs_human`, `close_parent` and `blocker_done` each belong to exactly one status, `finished` and `paused` to any number.
@@ -244,11 +244,11 @@ The first word of a worker's workspace label (under Rex, of its window label, wh
 _Avoid_: status icon, status
 
 **Workspace**:
-The multiplexer's place showing a worker's tree: a herdr TUI workspace, a Herdr app space whose id dispatch derives from the tree, or under Rex the window showing the tree in its repo session, with an id built from the repo session's label and the tree. Code and docs say workspace, and the word window stays inside the Rex adapter, as the app's word space stays inside the app adapter. The first word of its name is the workspace emoji.
+The multiplexer's place showing a worker's tree: a herdr TUI workspace, a Herdr app space whose id dispatch derives from the tree, under Rex the window showing the tree in its repo session, with an id built from the repo session's label and the tree, or under Orca the Orca worktree of the tree, whose id is the tree path and whose display name Orca shows in its sidebar. Code and docs say workspace, and the word window stays inside the Rex adapter, as the app's word space stays inside the app adapter. The first word of its name is the workspace emoji.
 _Avoid_: space (the app's word, kept inside the app adapter), window
 
 **Worker label**:
-The multiplexer's record of whose worker a terminal is. Under the app host it is `dispatch.*` key=value pairs on the terminal (`dispatch.tree`, `.session`). Rex has no key-value labels, so the block's label holds `dispatch <claude session id or -> <first 8 characters of the server's instance id> <tree>`, at most 128 characters, which limits a tree to 73. It is distinct from the workspace and tab labels the loop renames (the workspace emoji), and from **Unknown**, which is a fact whose read failed, not the agent status `unknown`.
+The multiplexer's record of whose worker a terminal is. Under the app host it is `dispatch.*` key=value pairs on the terminal (`dispatch.tree`, `.session`). Rex has no key-value labels, so the block's label holds `dispatch <claude session id or -> <first 8 characters of the server's instance id> <tree>`, at most 128 characters, which limits a tree to 73. Orca keeps nothing on a terminal, so dispatch keeps a file `orca-workers/<terminal handle>.json` in its state directory naming the tree, the session and Orca's pane key, and a hook in an Orca terminal with no such file makes no orca call. It is distinct from the workspace and tab labels the loop renames (the workspace emoji), and from **Unknown**, which is a fact whose read failed, not the agent status `unknown`.
 _Avoid_: tag, metadata
 
 **Repo session**:
@@ -412,7 +412,7 @@ A case in a `*.test.ts` file that `dispatch rules test` runs. It sets up a world
 _Avoid_: contract scenario (a tool fake against its adapter), unit test
 
 **Stop record**:
-The latest turn end of each worker session, from the harness's report through `dispatch record-stop`, which finds the harness from the terminal the hook runs in (`HC_TERMINAL_ID` under the Herdr app, `HERDR_PANE_ID` under the herdr TUI, `REX_SESSION` with `REX_BLOCK` under Rex), saying whether background tasks were still running. It is kept in the worker row and deleted with it at the return. A report for no worker is dropped, and a turn end from before the worker row was made is ignored. A remote worker's arrives through its outbox.
+The latest turn end of each worker session, from the harness's report through `dispatch record-stop`, which finds the harness from the terminal the hook runs in (`HC_TERMINAL_ID` under the Herdr app, `HERDR_PANE_ID` under the herdr TUI, `REX_SESSION` with `REX_BLOCK` under Rex, `ORCA_TERMINAL_HANDLE` under Orca), saying whether background tasks were still running. It is kept in the worker row and deleted with it at the return. A report for no worker is dropped, and a turn end from before the worker row was made is ignored. A remote worker's arrives through its outbox.
 _Avoid_: stop file, turn (the session log keeps every turn)
 
 **Ticket system**:

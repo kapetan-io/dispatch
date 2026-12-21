@@ -66,6 +66,7 @@ type Plugins struct {
 	Linear    Linear    `toml:"linear"`
 	Herdr     Herdr     `toml:"herdr"`
 	Rex       Rex       `toml:"rex" ctx:"-"`
+	Orca      Orca      `toml:"orca" ctx:"-"`
 	GitHub    GitHub    `toml:"github"`
 	Treehouse Treehouse `toml:"treehouse"`
 	Notify    Notify    `toml:"notify"`
@@ -74,24 +75,31 @@ type Plugins struct {
 
 // Hosts that can run the workers.
 const (
-	HostTUI = "tui"
-	HostApp = "app"
-	HostRex = "rex"
+	HostTUI  = "tui"
+	HostApp  = "app"
+	HostRex  = "rex"
+	HostOrca = "orca"
 )
 
-// Host is the host that runs the workers: Rex when [plugins.rex] is written, and otherwise the
-// herdr product [plugins.herdr] names.
+// Host is the host that runs the workers: Rex when [plugins.rex] is written, Orca when
+// [plugins.orca] is, and otherwise the herdr product [plugins.herdr] names.
 func (p Plugins) Host() string {
-	if p.Rex.On {
+	switch {
+	case p.Rex.On:
 		return HostRex
+	case p.Orca.On:
+		return HostOrca
 	}
 	return p.Herdr.Host
 }
 
 // PluginRoot is the checkout workers load their plugin from, taken from the table of the host in use.
 func (p Plugins) PluginRoot() string {
-	if p.Rex.On {
+	switch {
+	case p.Rex.On:
 		return p.Rex.PluginRoot
+	case p.Orca.On:
+		return p.Orca.PluginRoot
 	}
 	return p.Herdr.PluginRoot
 }
@@ -114,6 +122,14 @@ type Rex struct {
 	// DeleteEmptySessions deletes a repo's Rex session when its last worker closes and nothing
 	// else is in it. Unset, the emptied session stays.
 	DeleteEmptySessions bool `toml:"delete_empty_sessions" ctx:"-"`
+}
+
+// Orca is the Orca plugin's table. Writing the table runs the workers in Orca.
+type Orca struct {
+	// On is true when config.toml has a [plugins.orca] table, empty or not.
+	On bool `toml:"-" ctx:"-"`
+	// PluginRoot is the checkout of this repo that workers load their plugin from, as under [plugins.herdr].
+	PluginRoot string `toml:"plugin_root" ctx:"-"`
 }
 
 // GitHub is the GitHub plugin's table. It has no settings yet.
@@ -274,6 +290,7 @@ func defaults() Config {
 		Plugins: Plugins{
 			Herdr: Herdr{PluginRoot: "~/Development/dispatch", Host: HostTUI},
 			Rex:   Rex{PluginRoot: "~/Development/dispatch"},
+			Orca:  Orca{PluginRoot: "~/Development/dispatch"},
 			Linear: Linear{
 				APIKeyKeychain: "dispatch-linear-api-key",
 				Teams:          []string{"ENG"},
@@ -344,12 +361,23 @@ func parse(text, path string, env environment.Environment, kinds []string, check
 	}
 	c.Plugins.Local.On = meta.IsDefined("plugins", "local")
 	c.Plugins.Rex.On = meta.IsDefined("plugins", "rex")
-	if c.Plugins.Rex.On && meta.IsDefined("plugins", "herdr") {
-		return Config{}, fmt.Errorf("while reading config %s: plugins.rex and plugins.herdr are both set, and dispatch runs its workers in one host: remove one of them", path)
+	c.Plugins.Orca.On = meta.IsDefined("plugins", "orca")
+	var hosts []string
+	for _, table := range []string{"rex", "herdr", "orca"} {
+		if meta.IsDefined("plugins", table) {
+			hosts = append(hosts, "plugins."+table)
+		}
+	}
+	switch len(hosts) {
+	case 2:
+		return Config{}, fmt.Errorf("while reading config %s: %s and %s are both set, and dispatch runs its workers in one host: remove one of them", path, hosts[0], hosts[1])
+	case 3:
+		return Config{}, fmt.Errorf("while reading config %s: %s, %s and %s are all set, and dispatch runs its workers in one host: keep one of them", path, hosts[0], hosts[1], hosts[2])
 	}
 	c.Plugins.Local.Path = env.ExpandHome(c.Plugins.Local.Path)
 	c.Plugins.Herdr.PluginRoot = env.ExpandHome(c.Plugins.Herdr.PluginRoot)
 	c.Plugins.Rex.PluginRoot = env.ExpandHome(c.Plugins.Rex.PluginRoot)
+	c.Plugins.Orca.PluginRoot = env.ExpandHome(c.Plugins.Orca.PluginRoot)
 	c.Dispatch.Rules = env.ExpandHome(c.Dispatch.Rules)
 	c.History.Dir = env.ExpandHome(c.History.Dir)
 	for _, label := range c.Repos.Labels() {

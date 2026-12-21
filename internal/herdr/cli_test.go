@@ -36,6 +36,9 @@ func TestMain(m *testing.M) {
 	if path, ok := os.LookupEnv(envRexState); ok {
 		os.Exit(runRexStandIn(path, os.Args[1:]))
 	}
+	if path, ok := os.LookupEnv(envOrcaState); ok {
+		os.Exit(runOrcaStandIn(path, os.Args[1:]))
+	}
 	if _, ok := os.LookupEnv(envCoreReplies); ok {
 		os.Exit(runCoreStandIn(os.Args[1:]))
 	}
