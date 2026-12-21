@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kapetan-io/dispatch/internal/treekey"
 )
+
+// orcaCreateTimeout bounds a terminal create that no longer follows the launch's context.
+const orcaCreateTimeout = time.Minute
 
 func (o *Orca) StartWorker(ctx context.Context, w Worker) (Started, error) {
 	program := w.Program
@@ -39,13 +42,19 @@ func (o *Orca) StartWorker(ctx context.Context, w Worker) (Started, error) {
 				PaneKey string `json:"paneKey"`
 			} `json:"terminal"`
 		}
-		if err := o.call(ctx, &made, "terminal", "create", "--worktree", "path:"+w.Dir, "--title", w.Label, "--command", command); err != nil {
+		// A launch cancelled while the create is in flight would leave a Claude with no record, so
+		// the create runs to its own end.
+		createCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orcaCreateTimeout)
+		defer cancel()
+		if err := o.call(createCtx, &made, "terminal", "create", "--worktree", "path:"+w.Dir, "--title", w.Label, "--command", command); err != nil {
 			return err
 		}
 		t := made.Terminal
-		if err := o.keep(t.Handle, orcaWorker{Tree: w.Dir, Session: session, PaneKey: t.PaneKey, Tab: t.TabID}); err != nil {
+		if err := o.keepWorker(t.Handle, orcaWorker{Tree: w.Dir, Session: session, PaneKey: t.PaneKey, Tab: t.TabID}); err != nil {
 			// A terminal with no record is no worker of dispatch's, so it must not outlive the failure.
-			_ = o.closeTerminal(context.WithoutCancel(ctx), t.Handle)
+			if err := o.closeTerminal(context.WithoutCancel(ctx), t.Handle); err != nil {
+				o.record("unrecorded-close-failed", err.Error())
+			}
 			return err
 		}
 		started = Started{Pane: t.Handle, Agent: "dw-" + treekey.Digest("dispatch-terminal", w.Dir, 24), Session: session}
@@ -61,7 +70,7 @@ func (o *Orca) StartWorker(ctx context.Context, w Worker) (Started, error) {
 // user closed, which the caller resumes unless this launch took the lease fresh. A program that
 // ended by itself is never resumed, because a Claude that exited was quit or crashed.
 func (o *Orca) clearTree(ctx context.Context, tree string) (string, error) {
-	records, err := o.records()
+	records, err := o.workers()
 	if err != nil {
 		return "", err
 	}
@@ -107,7 +116,7 @@ func (o *Orca) clearTree(ctx context.Context, tree string) (string, error) {
 		if err := o.closeTerminal(ctx, handle); err != nil {
 			return "", err
 		}
-		if err := o.forget(handle); err != nil {
+		if err := o.forgetWorker(handle); err != nil {
 			return "", err
 		}
 	}
@@ -116,7 +125,7 @@ func (o *Orca) clearTree(ctx context.Context, tree string) (string, error) {
 		if previous == "" {
 			previous = records[handle].Session
 		}
-		if err := o.forget(handle); err != nil {
+		if err := o.forgetWorker(handle); err != nil {
 			return "", err
 		}
 	}
@@ -136,17 +145,13 @@ func (o *Orca) command(w Worker, exe string, argv []string) (string, error) {
 		stamps["DISPATCH_BIN"] = o.dispatchBin
 	}
 	maps.Copy(stamps, w.Program.Env)
-	words := []string{"exec", "/usr/bin/env"}
+	var words []string
 	for _, key := range slices.Sorted(maps.Keys(stamps)) {
 		words = append(words, key+"="+stamps[key])
 	}
 	words = append(append(words, exe), argv...)
-	var line []string
-	for i, word := range words {
-		if i < 2 {
-			line = append(line, word)
-			continue
-		}
+	line := []string{"exec", "/usr/bin/env"}
+	for _, word := range words {
 		quoted, err := shellWord(word)
 		if err != nil {
 			return "", err
@@ -167,19 +172,20 @@ func shellWord(word string) (string, error) {
 }
 
 func (o *Orca) Kickoff(ctx context.Context, pane, text string, startup Startup) error {
-	w, ok := o.record(pane)
+	w, ok := o.worker(pane)
 	if !ok {
 		return ErrKickoffUnconfirmed
 	}
-	return o.workLog.kickoff(ctx, orcaKickoff{o: o, pane: pane, key: w.PaneKey}, text, startup)
+	return o.workLog.kickoff(ctx, orcaKickoff{o: o, pane: pane, key: w.PaneKey, startup: startup}, text, startup)
 }
 
 // orcaKickoff gives the kickoff driver Orca's four operations on one terminal. Its send never answers
 // started, because Orca can't report delivery to a Claude it did not launch itself.
 type orcaKickoff struct {
-	o    *Orca
-	pane string
-	key  string
+	o       *Orca
+	pane    string
+	key     string
+	startup Startup
 }
 
 func (k orcaKickoff) read(ctx context.Context) (observed, error) {
@@ -193,28 +199,37 @@ func (k orcaKickoff) read(ctx context.Context) (observed, error) {
 	if err != nil {
 		return observed{}, err
 	}
-	if t := shown.Terminal; !t.Connected {
-		// A tab someone closed took the program with it; anything else ended by itself.
-		if t.ExitCause != nil && t.ExitCause.Kind == "operator_close" {
-			return observed{}, nil
-		}
-		o := observed{Exited: true}
-		if t.ExitCause != nil && t.ExitCause.Code != nil {
-			o.Exit = "exit status " + strconv.Itoa(*t.ExitCause.Code)
-		}
-		return o, nil
+	// A terminal someone closed is gone from Orca, so one still listed but disconnected ended by itself.
+	if !shown.Terminal.Connected {
+		return observed{Exited: true}, nil
 	}
 	// The terminal runs nothing but the program, so a live one is the agent even before Orca lists
 	// it: Orca learns of Claude from its hooks, which may not run while a startup dialog shows.
-	o := observed{Alive: true, Agent: true, Status: "unknown"}
+	seen := observed{Alive: true, Agent: true, Status: "unknown"}
 	agents, err := k.o.agents(ctx)
 	if err != nil {
 		return observed{}, err
 	}
 	if a, ok := agents[k.key]; ok {
-		o.Status, o.Turn = a.status(), a.UpdatedAt
+		seen.Status, seen.Turn = a.status(), a.UpdatedAt
 	}
-	return o, nil
+	// Orca reads Claude's SessionStart hook as done, and Claude may report it before a startup
+	// dialog closes, so a dialog on the screen wins over idle.
+	if seen.Status == "idle" && k.dialogShown(ctx) {
+		seen.Status = "unknown"
+	}
+	return seen, nil
+}
+
+// dialogShown reports whether the screen shows a startup dialog the kickoff knows how to answer.
+func (k orcaKickoff) dialogShown(ctx context.Context) bool {
+	screen := k.screen(ctx, 0)
+	for _, answer := range k.startup.Answers {
+		if answer.shows(screen) {
+			return true
+		}
+	}
+	return false
 }
 
 // screen is what the terminal shows. Orca reads a rendered screen with no history, so history is

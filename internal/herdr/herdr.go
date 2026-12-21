@@ -75,7 +75,7 @@ type Agent struct {
 // Multiplexer is the port to the multiplexer that hosts the workers.
 type Multiplexer interface {
 	// Name is what messages call this product: "herdr" for the herdr TUI and for
-	// herdr-core with the Herdr app, "Rex" for Rex.
+	// herdr-core with the Herdr app, "Rex" for Rex, "Orca" for Orca.
 	Name() string
 	// Read takes a snapshot of every workspace, tab, pane and agent.
 	Read(ctx context.Context) (Snapshot, error)
@@ -96,12 +96,14 @@ type Multiplexer interface {
 	CloseTab(ctx context.Context, id string) error
 	// OpenWorkspace returns the workspace showing the checkout, opening one
 	// nested under the repo when none shows it yet. Core opens nothing: it derives the id,
-	// and the workspace shows once a worker starts in it.
+	// and the workspace shows once a worker starts in it. Orca's workspace is the tree itself, so
+	// it only registers the repo with Orca.
 	OpenWorkspace(ctx context.Context, w NewWorkspace) (workspaceID string, err error)
 	// StartWorker gives the workspace a new tab holding a running agent of the
 	// worker's program, answering nothing yet. The workspace's agent-less tabs are
 	// closed. A failure after the tab came up still returns its pane, so the
-	// caller can tell a missing tab from a program that would not start. It fails with
+	// caller can tell a missing tab from a program that would not start. Orca returns no pane when
+	// it can't record the terminal as a worker's, since it closes that terminal. It fails with
 	// ErrSessionRunning, starting nothing, when a session already runs on the tree, and with
 	// *TerminalWithoutAgent when a terminal dispatch started for the tree runs no Claude.
 	StartWorker(ctx context.Context, w Worker) (Started, error)

@@ -12,7 +12,7 @@ import (
 
 // orcaWorker is what dispatch keeps of a worker terminal it started in Orca. Orca has no labels on
 // a terminal, and its own agent id is not the harness session, so the record is the only place
-// that says a terminal is a worker's. It is named for the terminal's handle in the state dir.
+// that says a terminal is a worker's. Its file in the state dir is named for the terminal's handle.
 type orcaWorker struct {
 	// Tree is the path as the launcher spelled it.
 	Tree string `json:"tree"`
@@ -30,8 +30,8 @@ var orcaHandle = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func (o *Orca) recordDir() string { return filepath.Join(o.stateDir, "orca-workers") }
 
-// record is the worker started in the terminal handle, false when dispatch started none there.
-func (o *Orca) record(handle string) (orcaWorker, bool) {
+// worker is the record of the worker started in the terminal handle, false when dispatch started none there.
+func (o *Orca) worker(handle string) (orcaWorker, bool) {
 	if !orcaHandle.MatchString(handle) {
 		return orcaWorker{}, false
 	}
@@ -46,8 +46,8 @@ func (o *Orca) record(handle string) (orcaWorker, bool) {
 	return w, true
 }
 
-// records is every worker record, by handle.
-func (o *Orca) records() (map[string]orcaWorker, error) {
+// workers is every worker record, by handle.
+func (o *Orca) workers() (map[string]orcaWorker, error) {
 	entries, err := os.ReadDir(o.recordDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]orcaWorker{}, nil
@@ -61,15 +61,15 @@ func (o *Orca) records() (map[string]orcaWorker, error) {
 		if !ok {
 			continue
 		}
-		if w, ok := o.record(handle); ok {
+		if w, ok := o.worker(handle); ok {
 			out[handle] = w
 		}
 	}
 	return out, nil
 }
 
-// keep writes the record of the worker in handle, replacing the file whole so a hook never reads half of one.
-func (o *Orca) keep(handle string, w orcaWorker) error {
+// keepWorker writes the record of the worker in handle, replacing the file whole so a hook never reads half of one.
+func (o *Orca) keepWorker(handle string, w orcaWorker) error {
 	if !orcaHandle.MatchString(handle) {
 		return fmt.Errorf("orca returned the terminal handle %q, which can't name a worker record", handle)
 	}
@@ -95,8 +95,8 @@ func (o *Orca) keep(handle string, w orcaWorker) error {
 	return os.Rename(tmp.Name(), filepath.Join(o.recordDir(), handle+".json"))
 }
 
-// forget removes the record of the worker in handle. A record already gone is not an error.
-func (o *Orca) forget(handle string) error {
+// forgetWorker removes the record of the worker in handle. A record already gone is not an error.
+func (o *Orca) forgetWorker(handle string) error {
 	err := os.Remove(filepath.Join(o.recordDir(), handle+".json"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("while removing the Orca worker record of %s: %w", handle, err)

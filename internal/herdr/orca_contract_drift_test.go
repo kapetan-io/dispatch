@@ -25,6 +25,7 @@ import (
 	"github.com/kapetan-io/dispatch/internal/herdrtest"
 )
 
+// appOrca is where the Orca app installs its command, the same path the adapter falls back to.
 const appOrca = "/Applications/Orca.app/Contents/Resources/bin/orca"
 
 // scratchOrca is a headless Orca on its own user data, so nothing the run registers reaches the
@@ -112,7 +113,7 @@ func startScratchOrca(t *testing.T) *scratchOrca {
 func (o *scratchOrca) call(t *testing.T, out any, args ...string) {
 	t.Helper()
 	raw, err := o.env.Command(context.Background(), o.bin, append(args, "--json")...).Output()
-	require.NoError(t, err, string(raw))
+	require.NoError(t, err)
 	var reply struct {
 		Result json.RawMessage `json:"result"`
 	}
@@ -269,8 +270,7 @@ func TestOrcaKeepsTheHostNeutralHerdrContractAgainstARealOrca(t *testing.T) {
 	}
 }
 
-// A real Orca shows the worker's labels where the loop reads them back, and a Claude that exits
-// reads as exited with its screen.
+// A real Orca shows the worker's labels where the loop reads them back.
 func TestOrcaShowsTheWorkerLabelsAgainstARealOrca(t *testing.T) {
 	rig := newOrcaDriftRig(t)
 	repo, tree := herdrtest.NewShortCheckout(t)
@@ -308,6 +308,8 @@ func TestOrcaShowsTheWorkerLabelsAgainstARealOrca(t *testing.T) {
 
 // Orca not running is what the adapter reports when the orca command finds no runtime.
 func TestOrcaReportsNotRunningWhenNoOrcaAnswers(t *testing.T) {
+	// The scratch Orca only fails the run when Orca is not installed. Empty user data names no
+	// running Orca, so the orca command finds no runtime.
 	startScratchOrca(t)
 	env := herdrtest.CleanEnv().With("ORCA_USER_DATA_PATH", t.TempDir())
 	orca := herdr.NewOrca(t.TempDir()).WithEnv(env).WithKinds("claude")

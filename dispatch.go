@@ -271,7 +271,7 @@ const usage = `usage: dispatch run
                this tree last ended a turn and whether it still has background tasks running.
                Finds the session's harness from the terminal the hook runs in: HC_TERMINAL_ID (Herdr app),
                HERDR_PANE_ID (herdr TUI), REX_SESSION with REX_BLOCK (Rex) or ORCA_TERMINAL_HANDLE
-               (Orca, for a terminal dispatch started). Drops the report
+               (Orca, for a terminal that dispatch started). Drops the report
                when no dispatch runs, when none of them is set or the terminal is unlisted or runs
                no harness dispatch has an adapter for, and outside a worktree of a repo listed under [repos]. The
                plugin's Stop hook runs it
@@ -293,7 +293,7 @@ const usage = `usage: dispatch run
                to read the multiplexer again and run a cycle without waiting for it, so the worker's workspace
                label follows within seconds. Finds the session's harness from the terminal the hook
                runs in: HC_TERMINAL_ID (Herdr app), HERDR_PANE_ID (herdr TUI), REX_SESSION with
-               REX_BLOCK (Rex) or ORCA_TERMINAL_HANDLE (Orca, for a terminal dispatch started).
+               REX_BLOCK (Rex) or ORCA_TERMINAL_HANDLE (Orca, for a terminal that dispatch started).
                Does nothing when none of them is set or the terminal is unlisted or
                runs no harness dispatch has an adapter for, outside a worktree of a repo listed under
                [repos], or when no loop runs. The plugin's Notification and UserPromptSubmit hooks run it

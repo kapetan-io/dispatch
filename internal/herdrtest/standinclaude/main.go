@@ -7,7 +7,7 @@
 // is chosen.
 //
 // In an Orca terminal (ORCA_PANE_KEY set) it reports as Claude's hooks do there, by handing a hook
-// payload to Orca's own hook script, and otherwise behaves as under herdr-core.
+// payload to Orca's own hook script, and at the dialogs and input box behaves as under herdr-core.
 //
 // Run by herdr-core (HC_TERMINAL_ID set) or in a Rex block (REX_BLOCK set), it reports through the OSC 7501 escape sequence Claude prints
 // instead of a herdr command, says nothing at the dialogs (as Claude does), and reports idle at its input
@@ -34,7 +34,7 @@ func main() {
 		// that names no session is what puts the stand-in there too.
 		orcaReport("starting")
 	}
-	app := osc()
+	app := reportsAtInputBox()
 	if !app {
 		report("idle")
 	}
@@ -125,19 +125,20 @@ func record() {
 	_ = os.WriteFile("standin-claude.json", b, 0o644)
 }
 
-// osc reports whether the program runs where status reaches the host at the input box, not at
+// reportsAtInputBox reports whether the program runs where status reaches the host at the input box, not at
 // launch: herdr-core and Rex by OSC 7501, and Orca by its hook script. A Rex worker has no
 // HC_TERMINAL_ID, so REX_BLOCK stands in for it there.
-func osc() bool {
+func reportsAtInputBox() bool {
 	return os.Getenv("HC_TERMINAL_ID") != "" || os.Getenv("REX_BLOCK") != "" || os.Getenv("ORCA_PANE_KEY") != ""
 }
 
 // orcaEvents is the Claude hook event that moves Orca's agent to each state.
 var orcaEvents = map[string]string{
 	"starting": `{"hook_event_name":"SessionStart","source":"startup"}`,
-	"idle":    `{"hook_event_name":"Stop","session_id":"SESSION","stop_hook_active":false}`,
-	"working": `{"hook_event_name":"UserPromptSubmit","session_id":"SESSION","prompt":"stand-in"}`,
-	// A question popup, which Orca reads as waiting on every profile; it ignores a bare permission event on a new one.
+	"idle":     `{"hook_event_name":"Stop","session_id":"SESSION","stop_hook_active":false}`,
+	"working":  `{"hook_event_name":"UserPromptSubmit","session_id":"SESSION","prompt":"stand-in"}`,
+	// A question popup, which Orca reads as waiting. Orca 1.4.315 with fresh user data ignored a bare
+	// PermissionRequest, though one with older user data took it.
 	"blocked": `{"hook_event_name":"PreToolUse","session_id":"SESSION","tool_name":"AskUserQuestion","tool_input":{"questions":[]}}`,
 }
 
@@ -170,7 +171,7 @@ func report(state string) {
 		orcaReport(state)
 		return
 	}
-	if osc() {
+	if reportsAtInputBox() {
 		fmt.Printf("\x1b]7501;state=%s\a", state)
 		return
 	}

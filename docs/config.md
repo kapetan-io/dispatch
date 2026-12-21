@@ -184,7 +184,7 @@ Rex has to be open. Dispatch never starts it, and a command that needs it exits 
 
 ## `[plugins.orca]`
 
-Writing the table, even empty, runs your workers in [Orca](https://github.com/stablyai/orca) instead of herdr. It cannot sit beside `[plugins.herdr]` or `[plugins.rex]`, and a config with two of them stops dispatch at load.
+Writing the table, even empty, runs your workers in [Orca](https://github.com/stablyai/orca) instead of herdr. It cannot sit beside `[plugins.herdr]` or `[plugins.rex]`, and a config with two of them stops dispatch at load, because workers run in one host.
 
 ```toml
 [plugins.orca]
@@ -195,7 +195,7 @@ plugin_root = "~/Development/dispatch"
 |---|---|---|
 | `plugin_root` | `~/Development/dispatch` | Your checkout of this repo, used as `[plugins.herdr]`'s `plugin_root` is. |
 
-Orca has to be open. Dispatch never starts it, and a command that needs it exits saying "Orca is not running". It finds `orca` on PATH, then in `/Applications/Orca.app`. Each worker is a terminal Orca runs in the tree's worktree, and dispatch registers the repo with Orca the first time it starts a worker there. The sidebar shows the tree as `<emoji> <ticket>` and the terminal's tab as `<ticket> <title>`. A close ends the worker's tab and gives the tree back its own name. Terminals you open yourself in a worker's tree are left alone.
+Orca has to be open. Dispatch never starts it, and a command that needs it exits saying "Orca is not running". It finds `orca` on PATH, then in `/Applications/Orca.app`. Each worker is a terminal Orca runs in the tree's worktree, and dispatch registers the repo with Orca the first time it starts a worker there. The sidebar shows the tree as `<emoji> <ticket>` and the terminal's tab as `<ticket> <title>`. A close ends the worker's tab and gives the tree back its own name. Terminals you open yourself in a worker's tree are left alone: dispatch keeps a file per worker terminal under `orca-workers/` in its state directory, and touches only the terminals those files name.
 
 Orca can't report whether typed text started a turn, so a kickoff counts as sent when Orca's agent list shows the worker reporting again after the text went in.
 

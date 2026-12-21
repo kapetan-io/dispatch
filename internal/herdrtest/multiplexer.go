@@ -194,7 +194,7 @@ func (h *Multiplexer) ExitAgent(pane string) {
 
 // LoseTerminals ends every worker's program as a multiplexer restart does, keeping its pane. The
 // next StartWorker on a tree that held one resumes its session unless the lease is fresh, as the
-// Rex and Herdr app adapters do.
+// Rex, Herdr app and Orca adapters do.
 func (h *Multiplexer) LoseTerminals() {
 	h.mu.Lock()
 	lost := make([]string, 0, len(h.agents))

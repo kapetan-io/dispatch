@@ -43,23 +43,22 @@ type orcaStandIn struct {
 	Next  int                `json:"next"`
 	// Dialog is what a new terminal running Claude shows before Claude reports to Orca.
 	Dialog string `json:"dialog"`
+	// Truncated makes both lists answer as Orca does when it listed only part of them.
+	Truncated bool `json:"truncated"`
 }
 
 type orcaStandInTerm struct {
-	Handle    string `json:"handle"`
-	Tab       string `json:"tab"`
-	Leaf      string `json:"leaf"`
-	Tree      string `json:"tree"`
-	Title     string `json:"title"`
-	Command   string `json:"command"`
-	Connected bool   `json:"connected"`
-	// Exit is the cause Orca gives once the program ended, "" while it runs.
-	Exit    string            `json:"exit"`
-	Code    *int              `json:"code"`
-	Screen  string            `json:"screen"`
-	Sends   []string          `json:"sends"`
-	Presses []string          `json:"presses"`
-	Agent   *orcaStandInAgent `json:"agent"`
+	Handle    string            `json:"handle"`
+	Tab       string            `json:"tab"`
+	Leaf      string            `json:"leaf"`
+	Tree      string            `json:"tree"`
+	Title     string            `json:"title"`
+	Command   string            `json:"command"`
+	Connected bool              `json:"connected"`
+	Screen    string            `json:"screen"`
+	Sends     []string          `json:"sends"`
+	Presses   []string          `json:"presses"`
+	Agent     *orcaStandInAgent `json:"agent"`
 }
 
 type orcaStandInAgent struct {
@@ -203,9 +202,9 @@ func (s *orcaStandIn) serve(args []string) (any, error) {
 			}
 		}
 		layout := []any{map[string]any{"root": map[string]any{"type": "group", "tabs": tabs}}}
-		return map[string]any{"terminals": terms, "visualLayouts": layout}, nil
+		return map[string]any{"terminals": terms, "visualLayouts": layout, "truncated": s.Truncated}, nil
 	case "agent list":
-		return map[string]any{"agents": s.agents()}, nil
+		return map[string]any{"agents": s.agents(), "truncated": s.Truncated}, nil
 	case "terminal create":
 		t := s.add(tree, "", flags["--title"])
 		t.Command = flags["--command"]
@@ -223,19 +222,18 @@ func (s *orcaStandIn) serve(args []string) (any, error) {
 	}
 	switch strings.Join(words, " ") {
 	case "terminal show":
-		shown := map[string]any{"handle": t.Handle, "tabId": t.Tab, "leafId": t.Leaf, "connected": t.Connected}
-		if t.Exit != "" {
-			shown["exitCause"] = map[string]any{"kind": t.Exit, "code": t.Code}
-		}
-		return map[string]any{"terminal": shown}, nil
+		return map[string]any{"terminal": map[string]any{"handle": t.Handle, "tabId": t.Tab, "leafId": t.Leaf, "connected": t.Connected}}, nil
 	case "terminal read":
 		return map[string]any{"terminal": map[string]any{"status": "running", "tail": strings.Split(t.Screen, "\n"), "source": "screen"}}, nil
 	case "terminal send":
 		if _, enter := flags["--enter"]; !enter {
 			t.Presses = append(t.Presses, flags["--text"])
 			// Any key past the dialog lets Claude start and report to Orca.
-			if t.Agent != nil && t.Agent.Session == nil {
-				t.Screen, t.Agent = "❯ ", &orcaStandInAgent{State: "done", Session: new("orca-" + t.Handle), UpdatedAt: 1}
+			if t.Agent != nil && t.Screen != "❯ " {
+				t.Screen = "❯ "
+				if t.Agent.Session == nil {
+					t.Agent = &orcaStandInAgent{State: "done", Session: new("orca-" + t.Handle), UpdatedAt: 1}
+				}
 			}
 			return map[string]any{"send": map[string]any{"handle": t.Handle}}, nil
 		}
@@ -253,8 +251,10 @@ func (s *orcaStandIn) serve(args []string) (any, error) {
 		}
 		return map[string]any{"terminal": map[string]any{"handle": t.Handle}}, nil
 	case "terminal close":
-		s.Terms = slices.DeleteFunc(s.Terms, func(other *orcaStandInTerm) bool { return other.Tab == t.Tab })
-		return map[string]any{"close": map[string]any{"handle": t.Handle, "tabId": t.Tab, "closeMode": "tab"}}, nil
+		// Without --tab only the terminal's own pane closes, and Orca drops a tab left with none.
+		_, whole := flags["--tab"]
+		s.Terms = slices.DeleteFunc(s.Terms, func(other *orcaStandInTerm) bool { return other == t || whole && other.Tab == t.Tab })
+		return map[string]any{"close": map[string]any{"handle": t.Handle, "tabId": t.Tab}}, nil
 	}
 	return nil, fmt.Errorf("the stand-in orca has no answer for %q", args)
 }
@@ -480,7 +480,7 @@ func TestOrcaStartWorkerClosesAndNeverResumesAClaudeThatExited(t *testing.T) {
 	require.NoError(t, err)
 	r.edit(t, func(s *orcaStandIn) {
 		term := s.term(first.Pane)
-		term.Connected, term.Exit, term.Agent = false, "unknown", nil
+		term.Connected, term.Agent = false, nil
 	})
 	w := r.worker(tree)
 	w.Program.Session = "ffffffff-0000-4000-8000-000000000000"
@@ -644,7 +644,7 @@ func TestOrcaKickoffReportsAClaudeThatExited(t *testing.T) {
 	require.NoError(t, err)
 	r.edit(t, func(s *orcaStandIn) {
 		term := s.term(started.Pane)
-		term.Connected, term.Exit, term.Code, term.Agent = false, "unknown", new(1), nil
+		term.Connected, term.Agent = false, nil
 		term.Screen = "error: unknown option '--bogus'"
 	})
 
@@ -652,6 +652,120 @@ func TestOrcaKickoffReportsAClaudeThatExited(t *testing.T) {
 
 	var exited *herdr.ProgramExited
 	require.ErrorAs(t, err, &exited)
-	assert.Equal(t, "exit status 1", exited.Exit)
 	assert.Contains(t, exited.Screen, "unknown option")
+}
+
+func TestOrcaStartWorkerLoadsTheDispatchPluginAndPutsItsShimsFirstOnPath(t *testing.T) {
+	r := newOrcaRig(t)
+
+	started, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
+
+	require.NoError(t, err)
+	command := r.term(t, started.Pane).Command
+	assert.Contains(t, command, "'--plugin-dir' '/plugin'")
+	assert.Contains(t, command, "'PATH=/plugin/scripts/shims:")
+}
+
+func TestOrcaKickoffAnswersTheBypassPermissionsDialogAndTypesTheText(t *testing.T) {
+	r := newOrcaRig(t)
+	r.edit(t, func(s *orcaStandIn) {
+		s.Dialog = "WARNING: Claude Code running in Bypass Permissions mode\n❯ 1. No, exit\n  2. Yes, I accept"
+	})
+	started, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
+	require.NoError(t, err)
+
+	require.NoError(t, r.orca.Kickoff(context.Background(), started.Pane, "/dispatch:build ENG-1", r.program.Startup))
+
+	term := r.term(t, started.Pane)
+	require.NotEmpty(t, term.Presses)
+	assert.Equal(t, "\x1b[B\r", term.Presses[0])
+	assert.Equal(t, []string{"/dispatch:build ENG-1"}, term.Sends)
+}
+
+// record-stop has one second for the lookup and its report, so a worker's hook costs one orca call.
+func TestOrcaAgentAtAWorkerTerminalMakesOneOrcaCall(t *testing.T) {
+	r := newOrcaRig(t)
+	started, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.Calls = nil })
+
+	_, ok, err := r.orca.AgentAt(context.Background(), started.Pane)
+
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Len(t, r.held(t).Calls, 1)
+}
+
+func TestOrcaAgentAtAWorkerTerminalOrcaNoLongerListsFindsNone(t *testing.T) {
+	r := newOrcaRig(t)
+	started, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.Terms = nil })
+
+	_, ok, err := r.orca.AgentAt(context.Background(), started.Pane)
+
+	require.NoError(t, err)
+	assert.False(t, ok)
+}
+
+// Orca lists 200 terminals unless told otherwise, and a worker cut from a partial list would read as
+// lost and get a second Claude resumed on its session.
+func TestOrcaStartWorkerRefusesToActOnAPartialList(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	first, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.Truncated = true })
+
+	_, err = r.orca.StartWorker(context.Background(), r.worker(tree))
+
+	require.ErrorIs(t, err, herdr.ErrOrcaListIncomplete)
+	held := r.held(t)
+	assert.Len(t, held.Terms, 1)
+	assert.NotNil(t, held.term(first.Pane))
+	assert.Contains(t, held.Calls[len(held.Calls)-1], "--limit")
+}
+
+func TestOrcaReadRefusesAPartialAgentList(t *testing.T) {
+	r := newOrcaRig(t)
+	_, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) { s.Truncated = true })
+
+	_, err = r.orca.Read(context.Background())
+
+	require.ErrorIs(t, err, herdr.ErrOrcaListIncomplete)
+}
+
+func TestOrcaCloseTabLeavesAPaneTheUserSplitIntoTheWorkersTab(t *testing.T) {
+	r := newOrcaRig(t)
+	tree := t.TempDir()
+	started, err := r.orca.StartWorker(context.Background(), r.worker(tree))
+	require.NoError(t, err)
+	var mine string
+	r.edit(t, func(s *orcaStandIn) { mine = s.add(tree, s.term(started.Pane).Tab, "the user's own").Handle })
+
+	require.NoError(t, r.orca.CloseTab(context.Background(), r.term(t, mine).Tab))
+
+	held := r.held(t)
+	assert.Nil(t, held.term(started.Pane))
+	assert.NotNil(t, held.term(mine))
+}
+
+// Orca reads Claude's SessionStart as done, so a Claude that reported it before its startup dialog
+// closed lists as idle while the dialog still shows.
+func TestOrcaKickoffAnswersADialogOrcaAlreadyListsAsIdle(t *testing.T) {
+	r := newOrcaRig(t)
+	started, err := r.orca.StartWorker(context.Background(), r.worker(t.TempDir()))
+	require.NoError(t, err)
+	r.edit(t, func(s *orcaStandIn) {
+		s.term(started.Pane).Screen = "WARNING: Claude Code running in Bypass Permissions mode\n❯ 1. No, exit\n  2. Yes, I accept"
+	})
+
+	require.NoError(t, r.orca.Kickoff(context.Background(), started.Pane, "/dispatch:build ENG-1", r.program.Startup))
+
+	term := r.term(t, started.Pane)
+	require.NotEmpty(t, term.Presses)
+	assert.Equal(t, "\x1b[B\r", term.Presses[0])
+	assert.Equal(t, []string{"/dispatch:build ENG-1"}, term.Sends)
 }

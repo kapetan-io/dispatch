@@ -54,10 +54,10 @@ func withRexSettings(h herdr.Multiplexer, table config.Rex) {
 // reportingHarness finds the harness of the session whose hook is running, from the session's
 // own environment (HC_TERMINAL_ID, then HERDR_PANE_ID, then REX_SESSION with REX_BLOCK, then
 // ORCA_TERMINAL_HANDLE) and not from the config. The Herdr app's terminal comes first, because a
-// herdr TUI started from an app terminal can hand its panes both variables. A Rex worker carries
-// neither. A session outside herdr, Rex and Orca has none of these and is dropped before any
+// herdr TUI started from an app terminal can hand its panes both variables. A Rex or Orca worker carries
+// neither of the first two. A session outside herdr, Rex and Orca has none of these and is dropped before any
 // multiplexer call, because the hook runs in every session on the machine. An Orca terminal
-// dispatch did not start is dropped before any orca call too, since its worker record is missing.
+// that dispatch did not start is dropped before any orca call too, since its worker record is missing.
 func reportingHarness(ctx context.Context, opts Options) (harness.Harness, bool) {
 	hosts := []struct{ place, host string }{
 		{opts.Env.Get("HC_TERMINAL_ID"), config.HostApp},

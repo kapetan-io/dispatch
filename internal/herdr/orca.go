@@ -91,12 +91,8 @@ type orcaTerminal struct {
 	Handle string `json:"handle"`
 	TabID  string `json:"tabId"`
 	LeafID string `json:"leafId"`
-	// Connected is false once the terminal's program has ended.
+	// Connected is false once the terminal's program has ended. Orca keeps no exit status for it.
 	Connected bool `json:"connected"`
-	ExitCause *struct {
-		Kind string `json:"kind"`
-		Code *int   `json:"code"`
-	} `json:"exitCause"`
 }
 
 // paneKey is the key `orca agent list` names the terminal's agent by.
@@ -131,6 +127,14 @@ func (a orcaAgent) status() string {
 	return "unknown"
 }
 
+// orcaListLimit lifts Orca's default cap of 200 terminals, so a worker's terminal is never cut from
+// the list and taken for one Orca lost.
+const orcaListLimit = "100000"
+
+// ErrOrcaListIncomplete is returned when Orca answers with part of a list. Acting on part of one
+// would take a running worker for a lost one and start a second Claude on its session.
+var ErrOrcaListIncomplete = errors.New("Orca listed only some of its terminals or agents")
+
 // terminals lists every terminal Orca runs, by handle, and the title of every tab.
 func (o *Orca) terminals(ctx context.Context) (map[string]orcaTerminal, map[string]string, error) {
 	var list struct {
@@ -138,9 +142,13 @@ func (o *Orca) terminals(ctx context.Context) (map[string]orcaTerminal, map[stri
 		Layouts   []struct {
 			Root map[string]any `json:"root"`
 		} `json:"visualLayouts"`
+		Truncated bool `json:"truncated"`
 	}
-	if err := o.call(ctx, &list, "terminal", "list", "--include-visual-layouts"); err != nil {
+	if err := o.call(ctx, &list, "terminal", "list", "--include-visual-layouts", "--limit", orcaListLimit); err != nil {
 		return nil, nil, err
+	}
+	if list.Truncated {
+		return nil, nil, ErrOrcaListIncomplete
 	}
 	terminals := map[string]orcaTerminal{}
 	for _, t := range list.Terminals {
@@ -182,10 +190,14 @@ func tabTitles(node any, titles map[string]string) {
 // agents lists every agent Orca reports, by pane key, keeping only the kinds dispatch runs.
 func (o *Orca) agents(ctx context.Context) (map[string]orcaAgent, error) {
 	var list struct {
-		Agents []orcaAgent `json:"agents"`
+		Agents    []orcaAgent `json:"agents"`
+		Truncated bool        `json:"truncated"`
 	}
 	if err := o.call(ctx, &list, "agent", "list"); err != nil {
 		return nil, err
+	}
+	if list.Truncated {
+		return nil, ErrOrcaListIncomplete
 	}
 	out := map[string]orcaAgent{}
 	for _, a := range list.Agents {
@@ -210,7 +222,7 @@ func (o *Orca) workspaceLabel(ctx context.Context, tree string) string {
 }
 
 func (o *Orca) Read(ctx context.Context) (Snapshot, error) {
-	records, err := o.records()
+	records, err := o.workers()
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -241,6 +253,8 @@ func (o *Orca) Read(ctx context.Context) (Snapshot, error) {
 			tabs[t.TabID] = true
 			s.Tabs = append(s.Tabs, Tab{ID: t.TabID, Label: titles[t.TabID], WorkspaceID: w.Tree})
 		}
+		// Orca keeps the tab of a terminal whose program ended, so the loop sees an agent-less tab
+		// there and can close it.
 		if !t.Connected {
 			continue
 		}
@@ -252,10 +266,10 @@ func (o *Orca) Read(ctx context.Context) (Snapshot, error) {
 	return s, nil
 }
 
-// AgentAt costs one orca call for a terminal dispatch started, and none for any other, because
+// AgentAt costs one orca call for a terminal that dispatch started, and none for any other, because
 // the hooks that ask run in every Claude session on the machine.
 func (o *Orca) AgentAt(ctx context.Context, pane string) (Agent, bool, error) {
-	w, ok := o.record(pane)
+	w, ok := o.worker(pane)
 	if !ok {
 		return Agent{}, false, nil
 	}
@@ -297,7 +311,8 @@ func (o *Orca) withStructure(ctx context.Context, fn func() error) error {
 	return fn()
 }
 
-// RenameWorkspace sets the display name Orca shows for the tree. A tree no worker holds is left alone.
+// RenameWorkspace sets the display name Orca shows for the tree. A tree no worker record names, or
+// whose records can't be read, keeps its name, so a worktree the user opened in Orca is never relabeled.
 func (o *Orca) RenameWorkspace(ctx context.Context, id, label string) error {
 	if !o.holds(id) {
 		return nil
@@ -311,7 +326,7 @@ func (o *Orca) RenameWorkspace(ctx context.Context, id, label string) error {
 
 // holds reports whether a worker record names tree, compared as treekey.Of does.
 func (o *Orca) holds(tree string) bool {
-	records, err := o.records()
+	records, err := o.workers()
 	if err != nil {
 		return false
 	}
@@ -325,7 +340,7 @@ func (o *Orca) holds(tree string) bool {
 
 // RenameTab sets the title of a worker's tab. A tab no worker holds is left alone.
 func (o *Orca) RenameTab(ctx context.Context, id, label string) error {
-	records, err := o.records()
+	records, err := o.workers()
 	if err != nil {
 		return err
 	}
@@ -368,7 +383,7 @@ func (o *Orca) CloseTab(ctx context.Context, id string) error {
 // closeWorkers closes the tab of each worker terminal that matches and forgets its record. A
 // terminal already gone counts as closed. It reports whether any record matched.
 func (o *Orca) closeWorkers(ctx context.Context, match func(orcaWorker) bool) (bool, error) {
-	records, err := o.records()
+	records, err := o.workers()
 	if err != nil {
 		return false, err
 	}
@@ -383,14 +398,15 @@ func (o *Orca) closeWorkers(ctx context.Context, match func(orcaWorker) bool) (b
 			errs = append(errs, err)
 			continue
 		}
-		errs = append(errs, o.forget(handle))
+		errs = append(errs, o.forgetWorker(handle))
 	}
 	return matched, errors.Join(errs...)
 }
 
-// closeTerminal closes the terminal's whole tab, which ends its program.
+// closeTerminal closes the terminal, which ends its program. Orca drops the tab with its last
+// pane, and a pane the user split into the worker's tab stays open.
 func (o *Orca) closeTerminal(ctx context.Context, handle string) error {
-	err := o.call(ctx, nil, "terminal", "close", "--terminal", handle, "--tab")
+	err := o.call(ctx, nil, "terminal", "close", "--terminal", handle)
 	if orcaGone(err) {
 		return nil
 	}
