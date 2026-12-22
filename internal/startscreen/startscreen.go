@@ -167,11 +167,15 @@ type slot struct {
 }
 
 // slots is every source the screen shows, in order. Linear, GitHub and treehouse have no switch,
-// so they are always read, and exactly one of herdr and Rex runs the workers.
+// so they are always read, and exactly one of herdr, Rex and Orca runs the workers. The screen keeps
+// one row for a multiplexer that is off: Rex fills it under herdr, and herdr under Rex or Orca.
 func slots(cfg config.Config) []slot {
 	host, other := slot{"herdr", true, multiplexerSource("herdr")}, slot{"rex", false, nil}
-	if cfg.Plugins.Host() == config.HostRex {
+	switch cfg.Plugins.Host() {
+	case config.HostRex:
 		host, other = slot{"rex", true, multiplexerSource("rex")}, slot{"herdr", false, nil}
+	case config.HostOrca:
+		host, other = slot{"orca", true, multiplexerSource("orca")}, slot{"herdr", false, nil}
 	}
 	return []slot{
 		{"linear", true, linearSource}, {"local", cfg.Plugins.Local.On, localSource}, host,

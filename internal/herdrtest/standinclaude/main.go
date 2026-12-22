@@ -6,6 +6,9 @@
 // a dialog answered the wrong way makes it exit, as Claude does when "No, exit"
 // is chosen.
 //
+// In an Orca terminal (ORCA_PANE_KEY set) it reports as Claude's hooks do there, by handing a hook
+// payload to Orca's own hook script, and at the dialogs and input box behaves as under herdr-core.
+//
 // Run by herdr-core (HC_TERMINAL_ID set) or in a Rex block (REX_BLOCK set), it reports through the OSC 7501 escape sequence Claude prints
 // instead of a herdr command, says nothing at the dialogs (as Claude does), and reports idle at its input
 // box. After the kickoff it reports working, and a later line of "!idle", "!done" or "!blocked" makes it
@@ -26,7 +29,12 @@ const down = "\x1b[B"
 
 func main() {
 	record()
-	app := osc()
+	if os.Getenv("ORCA_PANE_KEY") != "" {
+		// Orca lists Claude at its startup dialogs with no session of its own yet, and a SessionStart
+		// that names no session is what puts the stand-in there too.
+		orcaReport("starting")
+	}
+	app := reportsAtInputBox()
 	if !app {
 		report("idle")
 	}
@@ -117,12 +125,53 @@ func record() {
 	_ = os.WriteFile("standin-claude.json", b, 0o644)
 }
 
-// osc reports whether the program runs where status travels by OSC 7501: herdr-core and Rex.
-// A Rex worker has no HC_TERMINAL_ID, so REX_BLOCK stands in for it there.
-func osc() bool { return os.Getenv("HC_TERMINAL_ID") != "" || os.Getenv("REX_BLOCK") != "" }
+// reportsAtInputBox reports whether the program runs where status reaches the host at the input box, not at
+// launch: herdr-core and Rex by OSC 7501, and Orca by its hook script. A Rex worker has no
+// HC_TERMINAL_ID, so REX_BLOCK stands in for it there.
+func reportsAtInputBox() bool {
+	return os.Getenv("HC_TERMINAL_ID") != "" || os.Getenv("REX_BLOCK") != "" || os.Getenv("ORCA_PANE_KEY") != ""
+}
+
+// orcaEvents is the Claude hook event that moves Orca's agent to each state.
+var orcaEvents = map[string]string{
+	"starting": `{"hook_event_name":"SessionStart","source":"startup"}`,
+	"idle":     `{"hook_event_name":"Stop","session_id":"SESSION","stop_hook_active":false}`,
+	"working":  `{"hook_event_name":"UserPromptSubmit","session_id":"SESSION","prompt":"stand-in"}`,
+	// A question popup, which Orca reads as waiting. Orca 1.4.315 with fresh user data ignored a bare
+	// PermissionRequest, though one with older user data took it.
+	"blocked": `{"hook_event_name":"PreToolUse","session_id":"SESSION","tool_name":"AskUserQuestion","tool_input":{"questions":[]}}`,
+}
+
+// orcaReport hands Orca's hook script the payload Claude's hook would, so Orca's agent list moves.
+func orcaReport(state string) {
+	payload, ok := orcaEvents[state]
+	if !ok {
+		return
+	}
+	script := os.Getenv("HOME") + "/.orca/agent-hooks/claude-hook.sh"
+	cmd := exec.Command("/bin/sh", script)
+	cmd.Env = append(os.Environ(), fmt.Sprintf("ORCA_HOOK_AGENT_PID=%d", os.Getpid()))
+	cmd.Stdin = strings.NewReader(strings.ReplaceAll(payload, "SESSION", session()))
+	_ = cmd.Run()
+}
+
+// session is the session id Claude was started on, or one of its own when it got none, since Orca
+// gives two panes reporting one session a single agent.
+func session() string {
+	for i, arg := range os.Args {
+		if (arg == "--session-id" || arg == "--resume") && i+1 < len(os.Args) {
+			return os.Args[i+1]
+		}
+	}
+	return fmt.Sprintf("00000000-0000-4000-8000-%012d", os.Getpid())
+}
 
 func report(state string) {
-	if osc() {
+	if os.Getenv("ORCA_PANE_KEY") != "" {
+		orcaReport(state)
+		return
+	}
+	if reportsAtInputBox() {
 		fmt.Printf("\x1b]7501;state=%s\a", state)
 		return
 	}

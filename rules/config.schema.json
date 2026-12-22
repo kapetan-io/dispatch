@@ -169,6 +169,15 @@
           "properties": {},
           "type": "object"
         },
+        "orca": {
+          "additionalProperties": false,
+          "properties": {
+            "plugin_root": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "rex": {
           "additionalProperties": false,
           "properties": {

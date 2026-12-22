@@ -287,8 +287,8 @@ func newDispatch(t *testing.T, opts dispatchOptions) *Dispatch {
 	d.Home = t.TempDir()
 	d.env = environment.Process().With("HOME", d.Home).With("LINEAR_API_KEY", "").With("HERDR_PANE_ID", hookPane)
 	// A dispatch build worker's shell sets these, so a test that runs inside one would otherwise
-	// see a worker's pane or a Rex pane it never asked for. A test that wants one sets it.
-	for _, name := range []string{"AUTONOMOUS_WORKER", "REX_SESSION", "REX_BLOCK", "HC_TERMINAL_ID", "DISPATCH_PLUGIN_ROOT", "CLAUDE_CODE_SESSION_ID"} {
+	// see a worker's pane, a Rex block or an Orca terminal it never asked for. A test that wants one sets it.
+	for _, name := range []string{"AUTONOMOUS_WORKER", "REX_SESSION", "REX_BLOCK", "HC_TERMINAL_ID", "ORCA_TERMINAL_HANDLE", "DISPATCH_PLUGIN_ROOT", "CLAUDE_CODE_SESSION_ID"} {
 		d.env = d.env.With(name, "")
 	}
 	for _, name := range slices.Sorted(maps.Keys(opts.Env)) {
@@ -2895,6 +2895,9 @@ func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "tsc" {
 		os.Exit(fakeTSCMain(os.Args[1:]))
 	}
+	if filepath.Base(os.Args[0]) == "orca" {
+		os.Exit(fakeOrcaMain(os.Args[1:]))
+	}
 	// A test that skips newDispatch inherits this HOME, so a write there fails the package
 	// instead of landing in the real dispatch history.
 	guard, err := os.MkdirTemp("", "dispatch-home")
@@ -2945,6 +2948,50 @@ func fakeTSCMain(args []string) int {
 	fmt.Print(os.Getenv("FAKE_TSC_OUTPUT"))
 	code, _ := strconv.Atoi(os.Getenv("FAKE_TSC_EXIT"))
 	return code
+}
+
+// fakeOrcaMain appends its command line to FAKE_ORCA_RECORD and answers `agent list` with
+// FAKE_ORCA_AGENTS in Orca's JSON envelope. Any other command is refused as Orca refuses one.
+func fakeOrcaMain(args []string) int {
+	record, err := os.OpenFile(os.Getenv("FAKE_ORCA_RECORD"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return 99
+	}
+	_, _ = fmt.Fprintln(record, strings.Join(args, " "))
+	_ = record.Close()
+	if len(args) >= 2 && args[0] == "agent" && args[1] == "list" {
+		fmt.Printf(`{"ok":true,"result":{"agents":%s,"truncated":false}}`, os.Getenv("FAKE_ORCA_AGENTS"))
+		return 0
+	}
+	fmt.Print(`{"ok":false,"error":{"code":"unknown_command","message":"unknown command"}}`)
+	return 1
+}
+
+// InOrcaTerminal runs d's hooks as a session in the Orca terminal handle that dispatch started for
+// tree, through dispatch's own Orca adapter and an orca on PATH that lists agents, the JSON array
+// of `orca agent list`. It writes the terminal's worker record as a start does, with pane key
+// tab-1:leaf-1, and returns the file the orca records its command lines in. Commands other than
+// hooks still run over the herdr fake.
+func (d *Dispatch) InOrcaTerminal(handle, tree, session, agents string) (calls string, restore func()) {
+	t := d.t
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	bin := t.TempDir()
+	require.NoError(t, os.Symlink(exe, filepath.Join(bin, "orca")))
+	dir := filepath.Join(d.state, "orca-workers")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	raw, err := json.Marshal(map[string]string{"tree": tree, "session": session, "pane_key": "tab-1:leaf-1", "tab": "tab-1"})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, handle+".json"), raw, 0o644))
+	calls = filepath.Join(t.TempDir(), "orca-calls")
+	was := d.env
+	d.env = d.env.With("FAKE_ORCA_RECORD", calls).With("FAKE_ORCA_AGENTS", agents).
+		With("PATH", bin+string(os.PathListSeparator)+d.env.Get("PATH")).
+		With("ORCA_TERMINAL_HANDLE", handle).With("HC_TERMINAL_ID", "").With("HERDR_PANE_ID", "").
+		With("REX_SESSION", "").With("REX_BLOCK", "")
+	d.realHerdr = true
+	return calls, func() { d.env, d.realHerdr = was, false }
 }
 
 // fakeTSC puts a tsc on the PATH of d's commands and returns the file it records its arguments in.
@@ -3445,6 +3492,14 @@ func (d *Dispatch) FromTerminal(terminal string) (restore func()) {
 func (d *Dispatch) FromRexBlock(session, block string) (restore func()) {
 	was := d.env
 	d.env = d.env.With("REX_SESSION", session).With("REX_BLOCK", block).With("HC_TERMINAL_ID", "").With("HERDR_PANE_ID", "")
+	return func() { d.env = was }
+}
+
+// FromOrcaTerminal makes the hooks that run next run in the Orca terminal given, as ORCA_TERMINAL_HANDLE
+// tells them, with no herdr terminal, herdr pane or Rex block, until the returned function is called.
+func (d *Dispatch) FromOrcaTerminal(handle string) (restore func()) {
+	was := d.env
+	d.env = d.env.With("ORCA_TERMINAL_HANDLE", handle).With("HC_TERMINAL_ID", "").With("HERDR_PANE_ID", "").With("REX_SESSION", "").With("REX_BLOCK", "")
 	return func() { d.env = was }
 }
 

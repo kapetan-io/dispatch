@@ -13,6 +13,7 @@ The Purpose section of [docs/CONTEXT.md](docs/CONTEXT.md#purpose) says what stay
 | [herdr](docs/config.md#pluginsherdr) terminal UI | [Linear](docs/config.md#pluginslinear) |
 | [Herdr app](docs/config.md#pluginsherdr) | [Local tickets](docs/config.md#pluginslocal), kept in dispatch's own database |
 | [Rex](docs/config.md#pluginsrex) | |
+| [Orca](docs/config.md#pluginsorca) | |
 
 ## Customizable
 

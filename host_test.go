@@ -1,6 +1,7 @@
 package dispatch_test
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -163,6 +164,91 @@ func TestRecordStopLandsTheTurnEndOfASessionInARexBlock(t *testing.T) {
 	d.Tick()
 	assert.Equal(t, []string{"ENG-1: turns  of 0", "ENG-1: turns running of 1"}, d.Linear.Comments())
 	assert.Equal(t, []string{"s1/b1"}, d.fakes().Calls("herdr", "agent-at"))
+}
+
+func TestRecordStopLandsTheTurnEndOfASessionInAnOrcaTerminal(t *testing.T) {
+	t.Parallel()
+	d := newDispatch(t, dispatchOptions{Rules: rule(turnsRule), FakeHarness: true})
+	d.Linear.Tickets(ticket("ENG-1", "In Progress", "dispatch"))
+	d.Workers.Running("ENG-1", "")
+	d.tools.Multiplexer.AddTab(herdr.Tab{ID: "tab-1", Label: "ENG-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddPane(herdr.Pane{ID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddAgent(herdr.Agent{Kind: "fake", Status: "idle", Session: "worker", PaneID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.StartBeforeTheEvents()
+
+	defer d.FromOrcaTerminal("term_1")()
+	require.NoError(t, d.Hook("record-stop", fakeStop(d.worktreeOf("ENG-1"), 1)).Err)
+
+	d.Tick()
+	assert.Equal(t, []string{"ENG-1: turns  of 0", "ENG-1: turns running of 1"}, d.Linear.Comments())
+	assert.Equal(t, []string{"term_1"}, d.fakes().Calls("herdr", "agent-at"))
+}
+
+// The Stop hook finds the worker through dispatch's own Orca adapter, from the terminal's worker
+// record and Orca's agent list for its tree.
+func TestRecordStopFindsAWorkerInAnOrcaTerminalThroughTheOrcaAdapter(t *testing.T) {
+	t.Parallel()
+	d := newDispatch(t, dispatchOptions{Rules: rule(turnsRule), FakeHarness: true})
+	d.Linear.Tickets(ticket("ENG-1", "In Progress", "dispatch"))
+	d.Workers.Running("ENG-1", "")
+	d.tools.Multiplexer.AddTab(herdr.Tab{ID: "tab-1", Label: "ENG-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddPane(herdr.Pane{ID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddAgent(herdr.Agent{Kind: "fake", Status: "idle", Session: "worker", PaneID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.StartBeforeTheEvents()
+	tree := d.worktreeOf("ENG-1")
+
+	calls, restore := d.InOrcaTerminal("term_1", tree, "worker", `[{"orcaSessionId":"o1","agent":"fake","state":"done","paneKey":"tab-1:leaf-1"}]`)
+	require.NoError(t, d.Hook("record-stop", fakeStop(tree, 1)).Err)
+	restore()
+
+	d.Tick()
+	assert.Equal(t, []string{"ENG-1: turns  of 0", "ENG-1: turns running of 1"}, d.Linear.Comments())
+	raw, err := os.ReadFile(calls)
+	require.NoError(t, err)
+	assert.Equal(t, "agent list --worktree path:"+tree+" --json\n", string(raw))
+}
+
+// A terminal dispatch never started has no worker record, so the hook makes no orca call and
+// reports nothing.
+func TestRecordStopIgnoresAnOrcaTerminalDispatchDidNotStart(t *testing.T) {
+	t.Parallel()
+	d := newDispatch(t, dispatchOptions{Rules: rule(turnsRule), FakeHarness: true})
+	d.Linear.Tickets(ticket("ENG-1", "In Progress", "dispatch"))
+	d.Workers.Running("ENG-1", "")
+	d.tools.Multiplexer.AddTab(herdr.Tab{ID: "tab-1", Label: "ENG-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddPane(herdr.Pane{ID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddAgent(herdr.Agent{Kind: "fake", Status: "idle", Session: "worker", PaneID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.StartBeforeTheEvents()
+	tree := d.worktreeOf("ENG-1")
+
+	calls, restore := d.InOrcaTerminal("term_1", tree, "worker", `[{"orcaSessionId":"o1","agent":"fake","state":"done","paneKey":"tab-1:leaf-1"}]`)
+	d.env = d.env.With("ORCA_TERMINAL_HANDLE", "term_2")
+	require.NoError(t, d.Hook("record-stop", fakeStop(tree, 1)).Err)
+	restore()
+
+	d.Tick()
+	assert.Equal(t, []string{"ENG-1: turns  of 0"}, d.Linear.Comments())
+	assert.NoFileExists(t, calls)
+}
+
+func TestWakeRecordsACommandTypedIntoASessionInAnOrcaTerminal(t *testing.T) {
+	t.Parallel()
+	d := newDispatch(t, dispatchOptions{Rules: rule(commandsRule), FakeHarness: true})
+	d.Linear.Tickets(ticket("ENG-1", "In Progress", "dispatch"))
+	d.Workers.Running("ENG-1", "")
+	d.tools.Multiplexer.AddTab(herdr.Tab{ID: "tab-1", Label: "ENG-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddPane(herdr.Pane{ID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	d.tools.Multiplexer.AddAgent(herdr.Agent{Kind: "fake", Status: "idle", Session: "worker", PaneID: "term_1", TabID: "tab-1", WorkspaceID: "w-ENG-1"})
+	tree := d.worktreeOf("ENG-1")
+	defer d.FromOrcaTerminal("term_1")()
+
+	input := fmt.Sprintf(`{"sid":"worker","where":%q,"typed":"/dispatch:pr-respond"}`, tree)
+	require.NoError(t, d.HookAndWaitForCommand("wake", input, tree, "worker", "/dispatch:pr-respond").Err)
+
+	d.WaitForCommands(tree, "worker", 1)
+	d.Tick()
+	assert.Equal(t, "commands dispatch:pr-respond||false|person of 1", lastReading(t, d))
+	assert.Equal(t, []string{"term_1"}, d.fakes().Calls("herdr", "agent-at"))
 }
 
 func TestRecordStopAsksTheAppFirstAndThePaneWhenTheAppDoesNotKnowTheTerminal(t *testing.T) {

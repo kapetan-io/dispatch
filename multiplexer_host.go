@@ -25,6 +25,10 @@ func multiplexerFor(opts Options, host string, progress io.Writer) herdr.Multipl
 		return herdr.NewRex(opts.StateDir).WithSocket(opts.RexSocket).WithKinds(kinds...).WithEnv(opts.Env).WithPace(opts.LaunchPace).
 			WithTrace(trace).WithDispatchBin(exe)
 	}
+	if host == config.HostOrca {
+		return herdr.NewOrca(opts.StateDir).WithKinds(kinds...).WithEnv(opts.Env).WithPace(opts.LaunchPace).
+			WithTrace(trace).WithDispatchBin(exe).WithProgress(progress)
+	}
 	if host == config.HostApp {
 		return herdr.NewCore("hc").WithKinds(kinds...).WithEnv(opts.Env).WithPace(opts.LaunchPace).
 			WithTrace(trace).WithDispatchBin(exe).WithProgress(progress)
@@ -48,10 +52,12 @@ func withRexSettings(h herdr.Multiplexer, table config.Rex) {
 }
 
 // reportingHarness finds the harness of the session whose hook is running, from the session's
-// own environment (HC_TERMINAL_ID, then HERDR_PANE_ID, then REX_SESSION with REX_BLOCK) and not
-// from the config. The Herdr app's terminal comes first, because a herdr TUI started from an app
-// terminal can hand its panes both variables. A Rex worker carries neither. A session outside herdr and Rex has none of these and is dropped before any multiplexer
-// or Rex call, because the hook runs in every session on the machine.
+// own environment (HC_TERMINAL_ID, then HERDR_PANE_ID, then REX_SESSION with REX_BLOCK, then
+// ORCA_TERMINAL_HANDLE) and not from the config. The Herdr app's terminal comes first, because a
+// herdr TUI started from an app terminal can hand its panes both variables. A Rex or Orca worker carries
+// neither of the first two. A session outside herdr, Rex and Orca has none of these and is dropped before any
+// multiplexer call, because the hook runs in every session on the machine. An Orca terminal
+// that dispatch did not start is dropped before any orca call too, since its worker record is missing.
 func reportingHarness(ctx context.Context, opts Options) (harness.Harness, bool) {
 	hosts := []struct{ place, host string }{
 		{opts.Env.Get("HC_TERMINAL_ID"), config.HostApp},
@@ -60,6 +66,7 @@ func reportingHarness(ctx context.Context, opts Options) (harness.Harness, bool)
 	if session, block := opts.Env.Get("REX_SESSION"), opts.Env.Get("REX_BLOCK"); session != "" && block != "" {
 		hosts = append(hosts, struct{ place, host string }{session + "/" + block, config.HostRex})
 	}
+	hosts = append(hosts, struct{ place, host string }{opts.Env.Get("ORCA_TERMINAL_HANDLE"), config.HostOrca})
 	for _, h := range hosts {
 		if h.place == "" {
 			continue

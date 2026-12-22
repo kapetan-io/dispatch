@@ -24,6 +24,9 @@ type reply struct {
 	Exit   int
 }
 
+// afterTests holds what the package's tests leave running past their own end, stopped once all ran.
+var afterTests []func()
+
 // The test binary stands in for the herdr command when envReplies is set, so
 // the adapter's reading of herdr output is tested without a shell script. It
 // answers each command line with the reply the test gave for it.
@@ -35,6 +38,9 @@ func TestMain(m *testing.M) {
 	}
 	if path, ok := os.LookupEnv(envRexState); ok {
 		os.Exit(runRexStandIn(path, os.Args[1:]))
+	}
+	if path, ok := os.LookupEnv(envOrcaState); ok {
+		os.Exit(runOrcaStandIn(path, os.Args[1:]))
 	}
 	if _, ok := os.LookupEnv(envCoreReplies); ok {
 		os.Exit(runCoreStandIn(os.Args[1:]))
@@ -54,7 +60,11 @@ func TestMain(m *testing.M) {
 		_, _ = fmt.Fprint(os.Stderr, r.Stderr)
 		os.Exit(r.Exit)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	for _, stop := range afterTests {
+		stop()
+	}
+	os.Exit(code)
 }
 
 func standIn(t *testing.T, replies map[string]reply, global ...string) *herdr.CLI {
